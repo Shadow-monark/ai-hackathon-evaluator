@@ -1,0 +1,276 @@
+"use client";
+
+import { useState } from "react";
+import { CheckCircle2, Download, KeyRound, Settings2, ShieldCheck, X } from "lucide-react";
+import type { PublicConfigStatus } from "@/lib/types";
+
+interface WorkflowConfigModalProps {
+  open: boolean;
+  config: PublicConfigStatus;
+  onClose: () => void;
+  onSaved: (updated: PublicConfigStatus) => void;
+}
+
+const FIXED_ITEMS = [
+  {
+    issue: "Screenshot-free 9-field flow",
+    fix: "Removed Drive screenshot nodes (13a/13b) and aligned validation with GitHub + Live URL evidence.",
+  },
+  {
+    issue: "Problem_Statement schema",
+    fix: "Added Problem_Statement to Sheets schemas in nodes 07a, 07b, 18b, and 23.",
+  },
+  {
+    issue: "Node 19 HTML escaping",
+    fix: "Escaped dynamic HTML fields safely and exposed html alongside reportText.",
+  },
+  {
+    issue: "Faculty Review & 14c resilience",
+    fix: "Enabled continueRegularOutput on 14c and synced Faculty overrides to Leaderboard.",
+  },
+];
+
+export function WorkflowConfigModal({
+  open,
+  config,
+  onClose,
+  onSaved,
+}: WorkflowConfigModalProps) {
+  const [geminiApiKey, setGeminiApiKey] = useState("");
+  const [geminiModel, setGeminiModel] = useState(config.geminiModel || "gemini-2.5-flash");
+  const [githubToken, setGithubToken] = useState("");
+  const [browserlessToken, setBrowserlessToken] = useState("");
+  const [n8nWebhookUrl, setN8nWebhookUrl] = useState(config.n8nWebhookUrl || "");
+  const [saving, setSaving] = useState(false);
+  const [savedMsg, setSavedMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+
+  if (!open) return null;
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setSavedMsg("");
+    setErrorMsg("");
+    try {
+      const payload: Record<string, string> = {
+        geminiModel,
+        n8nWebhookUrl,
+      };
+      if (geminiApiKey.trim()) payload.geminiApiKey = geminiApiKey.trim();
+      if (githubToken.trim()) payload.githubToken = githubToken.trim();
+      if (browserlessToken.trim()) payload.browserlessToken = browserlessToken.trim();
+
+      const res = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        config?: PublicConfigStatus;
+        error?: string;
+      };
+      if (!res.ok || !data.config) {
+        throw new Error(data.error || "Failed to save configuration");
+      }
+      onSaved(data.config);
+      setGeminiApiKey("");
+      setGithubToken("");
+      setBrowserlessToken("");
+      setSavedMsg("Settings saved locally in data/config.json.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-md"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="wf-config-title"
+    >
+      <div className="glass-widget flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-[28px]">
+        <div className="flex items-center justify-between border-b border-white/60 px-6 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/12 text-indigo-700">
+              <Settings2 className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id="wf-config-title" className="text-base font-semibold text-slate-900">
+                n8n Workflows & API Connections
+              </h2>
+              <p className="text-xs text-slate-600">
+                Export fixed n8n JSONs or connect optional Gemini, GitHub & Browserless keys.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close workflow settings modal"
+            className="cursor-pointer rounded-full bg-white/70 p-2 text-slate-600 transition hover:bg-white hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-6 overflow-y-auto p-6">
+          <section aria-labelledby="audit-heading" className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 id="audit-heading" className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                Audited & Fixed in n8n JSON
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href="/api/workflow-json?file=fixed"
+                  download
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Fixed Evaluator JSON
+                </a>
+                <a
+                  href="/api/workflow-json?file=webhook"
+                  download
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-3.5 py-1.5 text-xs font-medium text-slate-800 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Webhook Ingest JSON
+                </a>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {FIXED_ITEMS.map((item) => (
+                <div
+                  key={item.issue}
+                  className="glass-subwidget rounded-2xl p-3.5"
+                >
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                    {item.issue}
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    {item.fix}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <form onSubmit={handleSave} className="space-y-4 border-t border-white/60 pt-5">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <KeyRound className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+              Optional Live API Keys
+            </h3>
+
+            {savedMsg && (
+              <div role="status" className="rounded-2xl border border-emerald-400/40 bg-emerald-50/85 px-4 py-2.5 text-xs text-emerald-900">
+                {savedMsg}
+              </div>
+            )}
+            {errorMsg && (
+              <div role="alert" className="rounded-2xl border border-rose-400/40 bg-rose-50/85 px-4 py-2.5 text-xs text-rose-900">
+                {errorMsg}
+              </div>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="cfg-gemini-key" className="block text-xs font-medium text-slate-700">
+                  Gemini API Key {config.hasGeminiKey ? `(${config.geminiKeyPreview})` : "(Optional)"}
+                </label>
+                <input
+                  id="cfg-gemini-key"
+                  type="password"
+                  value={geminiApiKey}
+                  onChange={(e) => setGeminiApiKey(e.target.value)}
+                  placeholder="Leave blank to keep current"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="cfg-gemini-model" className="block text-xs font-medium text-slate-700">
+                  Gemini Model ID
+                </label>
+                <input
+                  id="cfg-gemini-model"
+                  type="text"
+                  value={geminiModel}
+                  onChange={(e) => setGeminiModel(e.target.value)}
+                  placeholder="gemini-2.5-flash"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="cfg-github-token" className="block text-xs font-medium text-slate-700">
+                  GitHub Token {config.hasGithubToken ? "(Configured)" : "(Optional)"}
+                </label>
+                <input
+                  id="cfg-github-token"
+                  type="password"
+                  value={githubToken}
+                  onChange={(e) => setGithubToken(e.target.value)}
+                  placeholder="ghp_..."
+                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="cfg-browserless-token" className="block text-xs font-medium text-slate-700">
+                  Browserless Token {config.hasBrowserlessToken ? "(Configured)" : "(Optional)"}
+                </label>
+                <input
+                  id="cfg-browserless-token"
+                  type="password"
+                  value={browserlessToken}
+                  onChange={(e) => setBrowserlessToken(e.target.value)}
+                  placeholder="Optional Browserless token"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor="cfg-n8n-webhook" className="block text-xs font-medium text-slate-700">
+                  n8n Webhook URL (Optional)
+                </label>
+                <input
+                  id="cfg-n8n-webhook"
+                  type="url"
+                  value={n8nWebhookUrl}
+                  onChange={(e) => setN8nWebhookUrl(e.target.value)}
+                  placeholder="http://localhost:5678/webhook/hackathon-submit"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="cursor-pointer rounded-full border border-white/80 bg-white/70 px-5 py-2 text-xs font-medium text-slate-700 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="cursor-pointer rounded-full bg-indigo-600 px-5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              >
+                {saving ? "Saving..." : "Save Configuration"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}

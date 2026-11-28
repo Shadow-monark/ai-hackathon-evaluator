@@ -1,0 +1,115 @@
+{
+  "name": "AI Hackathon Student Portal Webhook Ingest",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hackathon-submit",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wh-01-trigger",
+      "name": "01 - Student Submit Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Team_ID": "={{ $json.body.Team_ID }}",
+            "Team_Name": "={{ $json.body.Team_Name }}",
+            "Project_Title": "={{ $json.body.Project_Title }}",
+            "Student_Names": "={{ $json.body.Student_Names }}",
+            "Problem_Statement": "={{ $json.body.Problem_Statement }}",
+            "GitHub_URL": "={{ $json.body.GitHub_URL }}",
+            "Live_Website_URL": "={{ $json.body.Live_Website_URL }}",
+            "Frontend_Prompt": "={{ $json.body.Frontend_Prompt }}",
+            "Backend_Prompt": "={{ $json.body.Backend_Prompt }}",
+            "Submission_Version": "={{ $json.body.Submission_Version || 1 }}",
+            "Evaluation_Status": "Pending",
+            "Last_Updated": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [
+            "Team_ID"
+          ]
+        },
+        "options": {}
+      },
+      "id": "wh-02-sheet",
+      "name": "02 - Upsert Submission Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        260,
+        200
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, Team_ID: $json.Team_ID, status: 'Pending' }) }}",
+        "options": {}
+      },
+      "id": "wh-03-respond",
+      "name": "03 - Respond to Portal",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "01 - Student Submit Webhook": {
+      "main": [
+        [
+          {
+            "node": "02 - Upsert Submission Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 - Upsert Submission Row": {
+      "main": [
+        [
+          {
+            "node": "03 - Respond to Portal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

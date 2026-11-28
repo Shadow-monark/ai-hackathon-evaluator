@@ -1,0 +1,3368 @@
+{
+  "name": "AI Hackathon Master Evaluator (All-in-One)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "b108b9d3-5780-48fb-b2f5-6b10b07a0329",
+      "name": "01 - Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "options": {}
+      },
+      "id": "2dc79e9c-614a-40ce-a964-a506514274f1",
+      "name": "02 - Read Submissions",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        288,
+        560
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const pending = $input.all().filter(item => {\n  const status = String(item.json.Evaluation_Status ?? \"\").trim();\n  return status === \"\" || status === \"Pending\" || status === \"Retry Pending\";\n});\nreturn pending.slice(0, 5);"
+      },
+      "id": "fce0ac51-f848-4b22-9a0f-a6c75b27cdb0",
+      "name": "03 - Filter Pending Batch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        512,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "options": {}
+      },
+      "id": "8f62dd49-919a-4cfb-92e5-26d7e3a1f565",
+      "name": "24 - Read All Submissions for Stats",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1040,
+        224
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => String(r.Team_ID || \"\").trim() !== \"\");\nconst statusOf = (r) => String(r.Evaluation_Status || \"\").trim();\nconst evaluated = rows.filter(r => [\"Evaluated\", \"Approved\"].includes(statusOf(r)));\nconst pending = rows.filter(r => [\"\", \"Pending\", \"Retry Pending\", \"Processing\"].includes(statusOf(r)));\nconst reviewReq = rows.filter(r => [\"Review Required\", \"Incomplete\"].includes(statusOf(r)));\nconst failed = rows.filter(r => statusOf(r) === \"Failed\");\n\nconst num = (v) => (v !== null && v !== undefined && String(v).trim() !== \"\" && Number.isFinite(Number(v))) ? Number(v) : 0;\nconst eff = (r) => String(r.Faculty_Adjusted_Score ?? \"\").trim() !== \"\" ? num(r.Faculty_Adjusted_Score) : num(r.Total_Score);\nconst scores = evaluated.map(eff).sort((a, b) => a - b);\nconst avg = (arr) => arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2)) : 0;\nconst median = (sorted) => {\n  if (!sorted.length) return 0;\n  const m = Math.floor(sorted.length / 2);\n  return sorted.length % 2 !== 0 ? Number(sorted[m].toFixed(2)) : Number(((sorted[m - 1] + sorted[m]) / 2).toFixed(2));\n};\nconst deployPassed = evaluated.filter(r => num(r.Deployment_Score) >= 10).length;\nconst deployPassRate = evaluated.length ? Number(((deployPassed / evaluated.length) * 100).toFixed(2)) : 0;\n\nconst ranked = [...evaluated]\n  .sort((a, b) => (eff(b) - eff(a)) || (num(b.Prompt_Engineering_Score) - num(a.Prompt_Engineering_Score)) || (num(b.Combined_CLEAR) - num(a.Combined_CLEAR)))\n  .map((r, i) => ({\n    Rank: i + 1,\n    Team_ID: r.Team_ID,\n    Team_Name: r.Team_Name,\n    Project_Title: r.Project_Title,\n    Final_Score: eff(r),\n    Prompt_Engineering_Score: num(r.Prompt_Engineering_Score),\n    Combined_CLEAR: num(r.Combined_CLEAR),\n    Classification: r.Classification\n  }));\n\nreturn [{\n  json: {\n    analytics: {\n      Last_Updated: new Date().toISOString(),\n      Total_Submitted: rows.length,\n      Total_Evaluated: evaluated.length,\n      Total_Pending: pending.length,\n      Total_Review_Required: reviewReq.length,\n      Total_Failed: failed.length,\n      Avg_Total_Score: avg(scores),\n      Median_Total_Score: median(scores),\n      Highest_Score: scores.length ? scores[scores.length - 1] : 0,\n      Lowest_Score: scores.length ? scores[0] : 0,\n      Avg_Frontend_Score: avg(evaluated.map(r => num(r.Frontend_Score))),\n      Avg_Backend_Score: avg(evaluated.map(r => num(r.Backend_Score))),\n      Avg_Combined_CLEAR: avg(evaluated.map(r => num(r.Combined_CLEAR))),\n      Deployment_Pass_Rate_Pct: deployPassRate\n    },\n    leaderboard: ranked\n  }\n}];"
+      },
+      "id": "996f206b-6e98-4e08-a501-003fe8568289",
+      "name": "25 - Compute Analytics & Sort Leaderboard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1264,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Analytics"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Last_Updated": "={{ $json.analytics.Last_Updated }}",
+            "Total_Submitted": "={{ $json.analytics.Total_Submitted }}",
+            "Total_Evaluated": "={{ $json.analytics.Total_Evaluated }}",
+            "Total_Pending": "={{ $json.analytics.Total_Pending }}",
+            "Total_Review_Required": "={{ $json.analytics.Total_Review_Required }}",
+            "Total_Failed": "={{ $json.analytics.Total_Failed }}",
+            "Avg_Total_Score": "={{ $json.analytics.Avg_Total_Score }}",
+            "Median_Total_Score": "={{ $json.analytics.Median_Total_Score }}",
+            "Highest_Score": "={{ $json.analytics.Highest_Score }}",
+            "Lowest_Score": "={{ $json.analytics.Lowest_Score }}",
+            "Avg_Frontend_Score": "={{ $json.analytics.Avg_Frontend_Score }}",
+            "Avg_Backend_Score": "={{ $json.analytics.Avg_Backend_Score }}",
+            "Avg_Combined_CLEAR": "={{ $json.analytics.Avg_Combined_CLEAR }}",
+            "Deployment_Pass_Rate_Pct": "={{ $json.analytics.Deployment_Pass_Rate_Pct }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Last_Updated",
+              "displayName": "Last_Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Submitted",
+              "displayName": "Total_Submitted",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Evaluated",
+              "displayName": "Total_Evaluated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Pending",
+              "displayName": "Total_Pending",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Review_Required",
+              "displayName": "Total_Review_Required",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Failed",
+              "displayName": "Total_Failed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Avg_Total_Score",
+              "displayName": "Avg_Total_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Median_Total_Score",
+              "displayName": "Median_Total_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Highest_Score",
+              "displayName": "Highest_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Lowest_Score",
+              "displayName": "Lowest_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Avg_Frontend_Score",
+              "displayName": "Avg_Frontend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Avg_Backend_Score",
+              "displayName": "Avg_Backend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Avg_Combined_CLEAR",
+              "displayName": "Avg_Combined_CLEAR",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Deployment_Pass_Rate_Pct",
+              "displayName": "Deployment_Pass_Rate_Pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9c80ca53-6816-4458-a1aa-dd49252440cd",
+      "name": "26a - Append Analytics",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1488,
+        128
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "leaderboard",
+        "options": {}
+      },
+      "id": "2bce2039-55fa-4293-b3c3-92c8ce1e6ec9",
+      "name": "26b - Split Leaderboard",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1.1,
+      "position": [
+        1488,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leaderboard"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Rank": "={{ $json.Rank }}",
+            "Team_ID": "={{ $json.Team_ID }}",
+            "Team_Name": "={{ $json.Team_Name }}",
+            "Project_Title": "={{ $json.Project_Title }}",
+            "Final_Score": "={{ $json.Final_Score }}",
+            "Prompt_Engineering_Score": "={{ $json.Prompt_Engineering_Score }}",
+            "Combined_CLEAR": "={{ $json.Combined_CLEAR }}",
+            "Classification": "={{ $json.Classification }}"
+          },
+          "matchingColumns": [
+            "Team_ID"
+          ],
+          "schema": [
+            {
+              "id": "Rank",
+              "displayName": "Rank",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Team_ID",
+              "displayName": "Team_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Team_Name",
+              "displayName": "Team_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Project_Title",
+              "displayName": "Project_Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Final_Score",
+              "displayName": "Final_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Prompt_Engineering_Score",
+              "displayName": "Prompt_Engineering_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Combined_CLEAR",
+              "displayName": "Combined_CLEAR",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Classification",
+              "displayName": "Classification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b81d4ffc-5bbf-476d-a86a-3707541a456d",
+      "name": "27 - Update Leaderboard",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1712,
+        320
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst required = [\n  \"Team_ID\",\n  \"Team_Name\",\n  \"Project_Title\",\n  \"Student_Names\",\n  \"Problem_Statement\",\n  \"GitHub_URL\",\n  \"Live_Website_URL\",\n  \"Frontend_Prompt\",\n  \"Backend_Prompt\"\n];\nconst missing = required.filter(k => !String(d[k] ?? \"\").trim());\nconst issues = missing.map(m => `Missing mandatory field: ${m}`);\n\nconst gh = String(d.GitHub_URL || \"\").trim();\nconst live = String(d.Live_Website_URL || \"\").trim();\nconst ghMatch = gh.match(/^https?:\\/\\/(?:www\\.)?github\\.com\\/([^\\/\\s]+)\\/([^\\/#?\\s]+)/i);\nif (gh && !ghMatch) {\n  issues.push(\"Invalid GitHub_URL (must be a full https://github.com/owner/repo link)\");\n}\nif (live && !/^https?:\\/\\//i.test(live)) {\n  issues.push(\"Invalid Live_Website_URL (must start with http:// or https://)\");\n}\n\nconst clean = (s) => String(s || \"\").replace(/\\s+/g, \" \").trim();\nconst fe_tokens = clean(d.Frontend_Prompt) ? Math.ceil(clean(d.Frontend_Prompt).length / 4) : 0;\nconst be_tokens = clean(d.Backend_Prompt) ? Math.ceil(clean(d.Backend_Prompt).length / 4) : 0;\n\nreturn [{\n  json: {\n    ...d,\n    Submission_ID: String(d.Submission_ID || \"\").trim() || `${d.Team_ID}_v${d.Submission_Version || 1}`,\n    Processing_Attempts: Number(d.Processing_Attempts || 0) + 1,\n    validation_issues_text: issues.length ? `MISSING/INVALID ALERT: ${issues.join(\"; \")}` : \"\",\n    validation_status: issues.length ? \"INCOMPLETE\" : \"VALID\",\n    gh_owner: ghMatch ? ghMatch[1] : \"\",\n    gh_repo: ghMatch ? ghMatch[2].replace(/\\.git$/i, \"\") : \"\",\n    fe_tokens,\n    be_tokens,\n    total_tokens: fe_tokens + be_tokens\n  }\n}];"
+      },
+      "id": "d2003f1b-4da3-4e9d-8883-925e519242f8",
+      "name": "05 - Validate Submission",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.validation_status }}",
+              "rightValue": "VALID",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "70b09fef-a8fc-49ae-947f-41133fcdd8bf",
+      "name": "06 - IF Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1264,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Team_ID": "={{ $json.Team_ID }}",
+            "Submission_ID": "={{ $json.Submission_ID }}",
+            "Evaluation_Status": "Processing",
+            "Processing_Attempts": "={{ $json.Processing_Attempts }}",
+            "Last_Updated": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [
+            "Team_ID"
+          ],
+          "schema": [
+            {
+              "id": "Team_ID",
+              "displayName": "Team_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Team_Name",
+              "displayName": "Team_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Project_Title",
+              "displayName": "Project_Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Student_Names",
+              "displayName": "Student_Names",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Problem_Statement",
+              "displayName": "Problem_Statement",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "GitHub_URL",
+              "displayName": "GitHub_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Live_Website_URL",
+              "displayName": "Live_Website_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_Prompt",
+              "displayName": "Frontend_Prompt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_Prompt",
+              "displayName": "Backend_Prompt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Submission_ID",
+              "displayName": "Submission_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Submission_Version",
+              "displayName": "Submission_Version",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evaluation_Status",
+              "displayName": "Evaluation_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Processing_Attempts",
+              "displayName": "Processing_Attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QA_Status",
+              "displayName": "QA_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QA_Issues",
+              "displayName": "QA_Issues",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Last_Updated",
+              "displayName": "Last_Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Deployment_Score",
+              "displayName": "Deployment_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_Score",
+              "displayName": "Frontend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_Score",
+              "displayName": "Backend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evidence_Score",
+              "displayName": "Evidence_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Prompt_Engineering_Score",
+              "displayName": "Prompt_Engineering_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Score",
+              "displayName": "Total_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Combined_CLEAR",
+              "displayName": "Combined_CLEAR",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Classification",
+              "displayName": "Classification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Confidence",
+              "displayName": "Confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_CLEAR_JSON",
+              "displayName": "Frontend_CLEAR_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_CLEAR_JSON",
+              "displayName": "Backend_CLEAR_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Google_Docs_URL",
+              "displayName": "Google_Docs_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "PDF_Report_URL",
+              "displayName": "PDF_Report_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Faculty_Adjusted_Score",
+              "displayName": "Faculty_Adjusted_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "241742ec-4adc-4510-9f08-197792b9b280",
+      "name": "07b - Mark Processing",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1568,
+        224
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $('05 - Validate Submission').first().json.gh_owner }}/{{ $('05 - Validate Submission').first().json.gh_repo }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "4b085be5-16b9-42d8-adec-5f5088c73915",
+      "name": "08 - GitHub Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1792,
+        224
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "credentials": {
+        "githubApi": {
+          "id": "GdGfLbYbRvAlMH9W",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $('05 - Validate Submission').first().json.gh_owner }}/{{ $('05 - Validate Submission').first().json.gh_repo }}/git/trees/HEAD?recursive=1",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "438c0032-8200-44a8-89de-55ce4d8171f0",
+      "name": "09 - GitHub File Tree",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2016,
+        224
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "credentials": {
+        "githubApi": {
+          "id": "GdGfLbYbRvAlMH9W",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $('05 - Validate Submission').first().json.gh_owner }}/{{ $('05 - Validate Submission').first().json.gh_repo }}/readme",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github.raw+json"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "c954cb63-ccf0-47ba-ae6c-deb5903ab4d4",
+      "name": "10 - GitHub README",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2240,
+        224
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "credentials": {
+        "githubApi": {
+          "id": "GdGfLbYbRvAlMH9W",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://production-sfo.browserless.io/function",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ code: \"export default async function ({ page, context }) { const url = context.url; const consoleErrors = []; const limitations = []; page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(String(msg.text() || '').slice(0, 200)); }); page.on('pageerror', (err) => { consoleErrors.push(String(err?.message || err || '').slice(0, 200)); }); let httpStatus = 0; let loadStatus = 'failed'; try {   const res = await page.goto(url, { waitUntil: 'networkidle2', timeout: 25000 }).catch(async () => {     limitations.push('networkidle2 timed out; fell back to domcontentloaded');     return await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 });   });   httpStatus = res ? res.status() : 0;   loadStatus = httpStatus >= 200 && httpStatus < 400 ? 'loaded' : 'failed';   await new Promise((r) => setTimeout(r, 1500)); } catch (e) {   limitations.push('Navigation failed: ' + String(e?.message || e).slice(0, 200)); } let dom = { page_title: '', visible_text_excerpt: '', button_count: 0, form_count: 0, navigation_items: [] }; if (loadStatus === 'loaded') {   try {     dom = await page.evaluate(() => {       const text = (document.body?.innerText || '').replace(/\\\\s+/g, ' ').trim();       const navEls = Array.from(document.querySelectorAll('nav a, header a, [role=navigation] a'));       const navItems = [...new Set(navEls.map(a => (a.innerText || a.textContent || '').replace(/\\\\s+/g, ' ').trim()).filter(Boolean))].slice(0, 15);       const buttons = document.querySelectorAll('button, [role=button], input[type=submit]').length;       const forms = document.querySelectorAll('form').length;       return { page_title: document.title || '', visible_text_excerpt: text.slice(0, 1500), button_count: buttons, form_count: forms, navigation_items: navItems };     });   } catch (e) {     limitations.push('DOM inspection error: ' + String(e?.message || e).slice(0, 200));   } } return {   data: {     submitted_url: url,     http_status: httpStatus,     load_status: loadStatus,     page_title: dom.page_title,     visible_text_excerpt: dom.visible_text_excerpt,     button_count: dom.button_count,     form_count: dom.form_count,     navigation_items: dom.navigation_items,     console_errors: consoleErrors.slice(0, 20),     limitations   },   type: 'application/json' };}\", context: { url: $('05 - Validate Submission').first().json.Live_Website_URL } }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 45000
+        }
+      },
+      "id": "1e9a3fe2-c365-4540-9cdd-f855292302df",
+      "name": "11 - Browserless Website Audit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        2464,
+        224
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "browserless-query-auth",
+          "name": "Browserless API Token (Query Auth)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const sub = $('05 - Validate Submission').first().json;\nconst ghMeta = $('08 - GitHub Metadata').first().json || {};\nconst ghTree = $('09 - GitHub File Tree').first().json || {};\nconst ghReadme = $('10 - GitHub README').first().json || {};\nconst webRaw = $('11 - Browserless Website Audit').first().json || {};\n\nconst browserlessStatus = Number(webRaw.statusCode || 0);\nlet parsedBody = webRaw.body ?? webRaw.data ?? webRaw;\nif (typeof parsedBody === \"string\") {\n  try { parsedBody = JSON.parse(parsedBody); } catch { parsedBody = {}; }\n}\nif (parsedBody && typeof parsedBody === \"object\" && parsedBody.data && typeof parsedBody.data === \"object\") {\n  parsedBody = parsedBody.data;\n}\n\nconst browserlessOk = (browserlessStatus === 0 || (browserlessStatus >= 200 && browserlessStatus < 300)) && parsedBody && typeof parsedBody === \"object\" && Boolean(parsedBody.load_status);\n\nconst web = browserlessOk ? {\n  submitted_url: parsedBody.submitted_url || sub.Live_Website_URL || \"\",\n  http_status: Number(parsedBody.http_status || 0),\n  load_status: parsedBody.load_status,\n  page_title: String(parsedBody.page_title || \"\"),\n  visible_text_excerpt: String(parsedBody.visible_text_excerpt || \"\"),\n  button_count: Number(parsedBody.button_count || 0),\n  form_count: Number(parsedBody.form_count || 0),\n  navigation_items: Array.isArray(parsedBody.navigation_items) ? parsedBody.navigation_items : [],\n  console_errors: Array.isArray(parsedBody.console_errors) ? parsedBody.console_errors : [],\n  limitations: Array.isArray(parsedBody.limitations) ? parsedBody.limitations : []\n} : {\n  submitted_url: sub.Live_Website_URL || \"\",\n  http_status: browserlessStatus,\n  load_status: \"failed_or_unavailable\",\n  page_title: \"\",\n  visible_text_excerpt: \"\",\n  button_count: 0,\n  form_count: 0,\n  navigation_items: [],\n  console_errors: [],\n  limitations: [\n    browserlessStatus === 401 || browserlessStatus === 403\n      ? \"Browserless API authentication failed (check Query Auth token credential)\"\n      : `Browserless headless audit failed (HTTP ${browserlessStatus || \"timeout/network error\"})`\n  ]\n};\n\nconst ghAccessible = ghMeta.statusCode === 200;\nconst allPaths = Array.isArray(ghTree.body?.tree) ? ghTree.body.tree.map(t => t.path) : [];\nconst safePaths = allPaths.filter(p => !/(node_modules|dist|build|\\.next|\\.env|secret|private|lock|\\.png$|\\.jpg$|\\.mp4$)/i.test(p));\nconst frontendFiles = safePaths.filter(p => /(src|app|pages|components|public|styles)/i.test(p)).slice(0, 25);\nconst backendFiles = safePaths.filter(p => /(server|backend|api|routes|controllers|models|schema|migrations|Dockerfile|requirements\\.txt|pyproject\\.toml|main\\.py|app\\.py)/i.test(p)).slice(0, 25);\nconst readmeText = String(ghReadme.body || \"\").slice(0, 1500);\n\nconst siteLoaded = web.load_status === \"loaded\" && web.http_status >= 200 && web.http_status < 400;\nconst hasVisibleContent = String(web.visible_text_excerpt || \"\").trim().length > 40;\nconst consoleErrors = Array.isArray(web.console_errors) ? web.console_errors : [];\n\nlet deployment_score = 0;\nif (siteLoaded) deployment_score += 10;\nif (hasVisibleContent) deployment_score += 5;\nif ((web.navigation_items?.length || 0) > 0 || (web.button_count || 0) > 0 || (web.form_count || 0) > 0) deployment_score += 3;\nif (siteLoaded && consoleErrors.length === 0) deployment_score += 2;\n\nconst repoHasArtifacts = safePaths.length > 0 || Boolean(readmeText.trim());\nconst hasCodeOrContent = frontendFiles.length > 0 || backendFiles.length > 0 || hasVisibleContent;\n\nlet evidence_score = 0;\nif (ghAccessible) evidence_score += 5;\nif (repoHasArtifacts) evidence_score += 4;\nif (siteLoaded) evidence_score += 4;\nif (hasCodeOrContent) evidence_score += 2;\n\nconst repo_evidence = {\n  repository_access: ghAccessible ? \"accessible\" : \"inaccessible\",\n  default_branch: ghMeta.body?.default_branch || \"\",\n  readme_summary: readmeText,\n  files_inspected: safePaths.slice(0, 50),\n  frontend_evidence: frontendFiles,\n  backend_evidence: backendFiles,\n  inspection_limitations: ghAccessible ? [\"Bounded file tree and README inspection; student code never executed\"] : [\"Repository private or inaccessible; unable to verify\"]\n};\n\nconst website_evidence = web;\n\nreturn [{\n  json: {\n    ...sub,\n    deployment_score,\n    evidence_score,\n    repo_evidence_str: JSON.stringify(repo_evidence),\n    website_evidence_str: JSON.stringify(website_evidence)\n  }\n}];"
+      },
+      "id": "0eaf31a0-e512-4c3d-a978-fa92d4c9ab51",
+      "name": "12 - Build Evidence JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2048,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "models/gemini-3.8-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=TEAM: {{ $json.Team_ID }} {{ $json.Team_Name }}\nFRONTEND PROMPT:\n{{ $json.Frontend_Prompt }}\n\nLIVE WEBSITE EVIDENCE:\n{{ $json.website_evidence_str }}\n\nGITHUB REPOSITORY EVIDENCE:\n{{ $json.repo_evidence_str }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {
+          "systemMessage": "Strict evidence-based frontend evaluator using ONLY the live website DOM audit and GitHub repository file tree. Score 5 criteria 0-4 each (UI Structure, Visual Design, User Experience, Specificity & Completeness, Prompt-to-Evidence Consistency). Do not reward attractive UI if prompt is vague. Return JSON ONLY: {frontend_score (0-20), criteria:[{name,score,max:4,justification}], strengths:[], weaknesses:[], recommendations:[], evidence:[], limitations:[], confidence (0.0-1.0)}.",
+          "maxOutputTokens": 4096,
+          "temperature": 0
+        }
+      },
+      "id": "fdf0a4ae-ce22-4eb0-95f0-918389052f6a",
+      "name": "14a - Frontend Evaluator",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        2560,
+        -160
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "yfpxraIgxajiEheC",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "models/gemini-3.8-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=TEAM: {{ $json.Team_ID }}\nBACKEND PROMPT:\n{{ $json.Backend_Prompt }}\n\nGITHUB REPOSITORY EVIDENCE:\n{{ $json.repo_evidence_str }}\n\nLIVE WEBSITE EVIDENCE:\n{{ $json.website_evidence_str }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {
+          "systemMessage": "Strict backend evaluator. Inspect GitHub repository files and live website behavior; do not assume backend exists from UI alone. Score 5 criteria 0-5 each (Functional Requirements & Business Logic, Data Structure & Persistence, API Specification & Integration, Validation Error Handling & Security, Prompt-to-Implementation Consistency). Return JSON ONLY: {backend_score (0-25), backend_status ('verified'|'partially_verified'|'mock_or_static'|'incomplete'|'unable_to_verify'), criteria:[{name,score,max:5,justification}], strengths:[], weaknesses:[], recommendations:[], evidence:[], limitations:[], confidence (0.0-1.0)}.",
+          "maxOutputTokens": 4096,
+          "temperature": 0
+        }
+      },
+      "id": "be71fc67-5056-46b2-8965-ed14b6ccbcbd",
+      "name": "14b - Backend Evaluator",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        2560,
+        32
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "yfpxraIgxajiEheC",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "models/gemini-3.8-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=FRONTEND PROMPT:\n{{ $json.Frontend_Prompt }}\n\nBACKEND PROMPT:\n{{ $json.Backend_Prompt }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {
+          "systemMessage": "Strict CLEAR prompt evaluator. Score original FRONTEND and BACKEND prompts independently on C, L, E, A, R (0-5 each). Do not reward verbosity. Return JSON ONLY: {frontend_clear:{C:{score,justification},L:{score,justification},E:{score,justification},A:{score,justification},R:{score,justification},total,max:25,strongest,weakest,improvements:[]}, backend_clear:{...same...}, combined_clear (0-50), max_combined_clear:50, overall_assessment:''}.",
+          "maxOutputTokens": 8192,
+          "temperature": 0
+        }
+      },
+      "id": "a55aa479-f6dd-49d7-b8cf-2fb3cf55e45d",
+      "name": "14c - CLEAR Evaluator",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        2496,
+        224
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "yfpxraIgxajiEheC",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      },
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Team_ID": "={{ $json.Team_ID }}",
+            "Submission_ID": "={{ $json.Submission_ID }}",
+            "Evaluation_Status": "Incomplete",
+            "QA_Status": "MISSING_ITEMS_ALERT",
+            "QA_Issues": "={{ $json.validation_issues_text }}",
+            "Last_Updated": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [
+            "Team_ID"
+          ],
+          "schema": [
+            {
+              "id": "Team_ID",
+              "displayName": "Team_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Team_Name",
+              "displayName": "Team_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Project_Title",
+              "displayName": "Project_Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Student_Names",
+              "displayName": "Student_Names",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Problem_Statement",
+              "displayName": "Problem_Statement",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "GitHub_URL",
+              "displayName": "GitHub_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Live_Website_URL",
+              "displayName": "Live_Website_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_Prompt",
+              "displayName": "Frontend_Prompt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_Prompt",
+              "displayName": "Backend_Prompt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Submission_ID",
+              "displayName": "Submission_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Submission_Version",
+              "displayName": "Submission_Version",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evaluation_Status",
+              "displayName": "Evaluation_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Processing_Attempts",
+              "displayName": "Processing_Attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QA_Status",
+              "displayName": "QA_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QA_Issues",
+              "displayName": "QA_Issues",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Last_Updated",
+              "displayName": "Last_Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Deployment_Score",
+              "displayName": "Deployment_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_Score",
+              "displayName": "Frontend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_Score",
+              "displayName": "Backend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evidence_Score",
+              "displayName": "Evidence_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Prompt_Engineering_Score",
+              "displayName": "Prompt_Engineering_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Score",
+              "displayName": "Total_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Combined_CLEAR",
+              "displayName": "Combined_CLEAR",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Classification",
+              "displayName": "Classification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Confidence",
+              "displayName": "Confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_CLEAR_JSON",
+              "displayName": "Frontend_CLEAR_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_CLEAR_JSON",
+              "displayName": "Backend_CLEAR_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Google_Docs_URL",
+              "displayName": "Google_Docs_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "PDF_Report_URL",
+              "displayName": "PDF_Report_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Faculty_Adjusted_Score",
+              "displayName": "Faculty_Adjusted_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "47628f92-805e-4a66-871d-f05d8c538e42",
+      "name": "07a - Mark Incomplete",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1664,
+        288
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "3261c244-e839-42ce-9acf-aa53061d8d63",
+      "name": "04 - Loop Over Teams",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        752,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "id": "40753491-26b5-4144-b9fe-588a7dcca4e3",
+      "name": "15 - Merge Evaluations",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2848,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $('12 - Build Evidence JSON').first().json;\nconst parseJSON = (raw) => {\n  if (!raw || raw.error) return {};\n  if (typeof raw === \"object\" && raw !== null && !raw.text && !raw.output && !raw.content && !raw.candidates) return raw;\n  const str = String(\n    raw?.content?.parts?.[0]?.text ||\n    raw?.candidates?.[0]?.content?.parts?.[0]?.text ||\n    raw?.text ||\n    raw?.output ||\n    (typeof raw?.content === \"string\" ? raw.content : \"\") ||\n    \"\"\n  ).replace(/```json/gi, \"\").replace(/```/g, \"\").trim();\n  if (!str) return {};\n  try { return JSON.parse(str); } catch {\n    const start = str.indexOf(\"{\");\n    const end = str.lastIndexOf(\"}\");\n    if (start !== -1 && end > start) {\n      try { return JSON.parse(str.slice(start, end + 1)); } catch { return {}; }\n    }\n    return {};\n  }\n};\nconst safeFirst = (nodeName) => { try { return $(nodeName).first().json; } catch (e) { return {}; } };\nconst fe = parseJSON(safeFirst('14a - Frontend Evaluator'));\nconst be = parseJSON(safeFirst('14b - Backend Evaluator'));\nconst cl = parseJSON(safeFirst('14c - CLEAR Evaluator'));\n\nconst issues = [];\nconst inRange = (x, min, max) => x !== null && x !== undefined && String(x).trim() !== \"\" && Number.isFinite(Number(x)) && Number(x) >= min && Number(x) <= max;\nif (!inRange(fe.frontend_score, 0, 20)) issues.push(\"Frontend evaluation invalid or frontend_score missing\");\nif (!inRange(be.backend_score, 0, 25)) issues.push(\"Backend evaluation invalid or backend_score missing\");\nif (!inRange(cl.combined_clear, 0, 50)) issues.push(\"combined_clear invalid\");\n\nconst feSum = Array.isArray(fe.criteria) ? fe.criteria.reduce((a, c) => a + Number(c.score || 0), 0) : -1;\nconst beSum = Array.isArray(be.criteria) ? be.criteria.reduce((a, c) => a + Number(c.score || 0), 0) : -1;\nif (inRange(fe.frontend_score, 0, 20) && feSum !== Number(fe.frontend_score)) issues.push(\"Frontend sum mismatch\");\nif (inRange(be.backend_score, 0, 25) && beSum !== Number(be.backend_score)) issues.push(\"Backend sum mismatch\");\nif ((be.backend_status === \"mock_or_static\" || be.backend_status === \"unable_to_verify\") && Number(be.backend_score) > 15) {\n  issues.push(\"Backend status vs score contradiction\");\n}\n\nconst feConf = inRange(fe.confidence, 0, 1) ? Number(fe.confidence) : 0;\nconst beConf = inRange(be.confidence, 0, 1) ? Number(be.confidence) : 0;\nconst avgConfidence = Number(((feConf + beConf) / 2).toFixed(2));\nif (avgConfidence < 0.6) issues.push(`Low confidence (${avgConfidence})`);\n\nconst feScoreNum = inRange(fe.frontend_score, 0, 20) ? Number(fe.frontend_score) : 0;\nconst beScoreNum = inRange(be.backend_score, 0, 25) ? Number(be.backend_score) : 0;\nconst combinedClearNum = inRange(cl.combined_clear, 0, 50) ? Number(cl.combined_clear) : 0;\nconst prompt_engineering_score = Number(((combinedClearNum / 50) * 20).toFixed(2));\nconst total_score = Number((Number(base.deployment_score) + feScoreNum + beScoreNum + Number(base.evidence_score) + prompt_engineering_score).toFixed(2));\n\nlet classification = \"Poor\";\nif (total_score >= 90) classification = \"Excellent\";\nelse if (total_score >= 80) classification = \"Very Good\";\nelse if (total_score >= 70) classification = \"Good\";\nelse if (total_score >= 60) classification = \"Satisfactory\";\nelse if (total_score >= 50) classification = \"Needs Improvement\";\n\nconst qa_status = issues.length === 0 ? \"PASS\" : \"REVIEW_REQUIRED\";\n\nreturn [{\n  json: {\n    ...base,\n    Deployment_Score: Number(base.deployment_score),\n    Frontend_Score: feScoreNum,\n    Backend_Score: beScoreNum,\n    Evidence_Score: Number(base.evidence_score),\n    Prompt_Engineering_Score: prompt_engineering_score,\n    Total_Score: total_score,\n    Combined_CLEAR: combinedClearNum,\n    Overall_Assessment: String(cl.overall_assessment || \"\"),\n    Classification: classification,\n    Confidence: avgConfidence,\n    QA_Status: qa_status,\n    QA_Issues: issues.join(\"; \"),\n    Frontend_CLEAR_JSON: JSON.stringify(cl.frontend_clear || {}),\n    Backend_CLEAR_JSON: JSON.stringify(cl.backend_clear || {}),\n    full_evaluation_payload: JSON.stringify({\n      team: { Team_ID: base.Team_ID, Team_Name: base.Team_Name, Project_Title: base.Project_Title, Student_Names: base.Student_Names, GitHub_URL: base.GitHub_URL, Live_Website_URL: base.Live_Website_URL, Total_Tokens: base.total_tokens },\n      scores: { Deployment_Score: base.deployment_score, Frontend_Score: feScoreNum, Backend_Score: beScoreNum, Evidence_Score: base.evidence_score, Prompt_Engineering_Score: prompt_engineering_score, Total_Score: total_score, Classification: classification },\n      frontend_evaluation: fe, backend_evaluation: be, clear_analysis: cl, qa: { qa_status, issues, avgConfidence }\n    })\n  }\n}];"
+      },
+      "id": "ba6abaf4-4925-4a23-9aa1-d64ce473ef59",
+      "name": "16 - Score Calculator & QA Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3072,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.QA_Status }}",
+              "rightValue": "PASS",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7880073e-b836-49e3-9523-cd6b194f71b4",
+      "name": "17 - IF QA Pass",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3408,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "models/gemini-3.8-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "={{ $json.full_evaluation_payload }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {
+          "systemMessage": "Academic hackathon report writer. Use ONLY the supplied JSON to write a clear, constructive plain-text evaluation report with 11 headings (Team Details, Overall Score, Component Breakdown, Frontend, Backend, Frontend CLEAR, Backend CLEAR, Strengths, Improvements, Top 3 Recommendations, Confidence & QA). Never invent data.",
+          "maxOutputTokens": 8192,
+          "temperature": 0
+        }
+      },
+      "id": "362e5cec-9fde-4500-bf0f-597e374ef0de",
+      "name": "18c - Report Synthesis",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        3696,
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "yfpxraIgxajiEheC",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      },
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const sub = $('16 - Score Calculator & QA Check').first().json;\nconst raw = $('18c - Report Synthesis').first().json;\nconst reportText = String(raw?.content?.parts?.[0]?.text || raw?.candidates?.[0]?.content?.parts?.[0]?.text || raw?.text || raw?.output || JSON.stringify(raw || \"\"));\nconst ver = String(sub.Submission_Version || \"1\").trim() || \"1\";\nconst esc = (v) => String(v ?? \"\").replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\").replace(/\\\"/g, \"&quot;\").replace(/'/g, \"&#39;\");\nconst html = `<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body{font-family:Arial,sans-serif;margin:32px;line-height:1.5;color:#111}h1{color:#0f172a;border-bottom:2px solid #0284c7;padding-bottom:8px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #cbd5e1;padding:8px}th{background:#f1f5f9}pre{white-space:pre-wrap;font-family:Arial,sans-serif;background:#f8fafc;padding:14px;border:1px solid #e2e8f0}</style></head><body><h1>AI Hackathon Evaluation Report</h1><p><b>Team:</b> ${esc(sub.Team_ID)} - ${esc(sub.Team_Name)} | <b>Project:</b> ${esc(sub.Project_Title)}</p><p><b>Final Score:</b> ${esc(sub.Total_Score)}/100 (${esc(sub.Classification)})</p><table><tr><th>Component</th><th>Score</th></tr><tr><td>Deployment (/20)</td><td>${esc(sub.Deployment_Score)}</td></tr><tr><td>Frontend (/20)</td><td>${esc(sub.Frontend_Score)}</td></tr><tr><td>Backend (/25)</td><td>${esc(sub.Backend_Score)}</td></tr><tr><td>Evidence (/15)</td><td>${esc(sub.Evidence_Score)}</td></tr><tr><td>Prompt Eng (/20)</td><td>${esc(sub.Prompt_Engineering_Score)}</td></tr></table><pre>${esc(reportText)}</pre></body></html>`;\nreturn [{\n  json: { Team_ID: sub.Team_ID, report_title: `AI_Hackathon_Report_${sub.Team_ID}_v${ver}`, reportText, html },\n  binary: { html_file: { data: Buffer.from(html, \"utf-8\").toString(\"base64\"), mimeType: \"text/html\", fileName: \"index.html\" } }\n}];"
+      },
+      "id": "bc88c9f0-113c-4cbf-97c1-97f5cf6edf29",
+      "name": "19 - Build Styled HTML & Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4048,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "folderId": "default",
+        "title": "={{ $json.report_title }}"
+      },
+      "id": "4629b57d-3f2e-4b33-bc91-3a0cabbe06f7",
+      "name": "20a - Create Google Doc",
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        4272,
+        400
+      ],
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "2Y0c1u0GJ2eX6YqP",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "={{ $json.id }}",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "insert",
+              "text": "={{ $('19 - Build Styled HTML & Text').first().json.reportText }}"
+            }
+          ]
+        }
+      },
+      "id": "578c2b1a-cd4a-4ed9-9edc-5806750b5714",
+      "name": "20b - Fill Google Doc",
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        4496,
+        400
+      ],
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "2Y0c1u0GJ2eX6YqP",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('20a - Create Google Doc').first().json.id }}"
+        },
+        "options": {
+          "binaryPropertyName": "pdf_binary",
+          "googleFileConversion": {
+            "conversion": {
+              "docsToFormat": "application/pdf"
+            }
+          },
+          "fileName": "={{ $('19 - Build Styled HTML & Text').first().json.report_title }}.pdf"
+        }
+      },
+      "id": "3b313713-c29e-4a64-924b-3a8c3d09fe42",
+      "name": "21 - Export Doc as PDF",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        4944,
+        400
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "ym3yKf2HmZTWTQmy",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "inputDataFieldName": "pdf_binary",
+        "name": "={{ $('19 - Build Styled HTML & Text').first().json.report_title }}.pdf",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive",
+          "cachedResultName": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1fzlFf9-dZBoayTiQdtNgK3FwGADrEIA-",
+          "cachedResultName": "Evaluation Reports",
+          "cachedResultUrl": "https://drive.google.com/drive/folders/1fzlFf9-dZBoayTiQdtNgK3FwGADrEIA-"
+        },
+        "options": {}
+      },
+      "id": "d95045dd-cd41-482e-82c9-245165a42115",
+      "name": "22 - Upload PDF to Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        5168,
+        400
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "ym3yKf2HmZTWTQmy",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Team_ID": "={{ $('16 - Score Calculator & QA Check').first().json.Team_ID }}",
+            "Deployment_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Deployment_Score }}",
+            "Frontend_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Frontend_Score }}",
+            "Backend_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Backend_Score }}",
+            "Evidence_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Evidence_Score }}",
+            "Prompt_Engineering_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Prompt_Engineering_Score }}",
+            "Total_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Total_Score }}",
+            "Combined_CLEAR": "={{ $('16 - Score Calculator & QA Check').first().json.Combined_CLEAR }}",
+            "Classification": "={{ $('16 - Score Calculator & QA Check').first().json.Classification }}",
+            "Confidence": "={{ $('16 - Score Calculator & QA Check').first().json.Confidence }}",
+            "Frontend_CLEAR_JSON": "={{ $('16 - Score Calculator & QA Check').first().json.Frontend_CLEAR_JSON }}",
+            "Backend_CLEAR_JSON": "={{ $('16 - Score Calculator & QA Check').first().json.Backend_CLEAR_JSON }}",
+            "QA_Status": "PASS",
+            "Evaluation_Status": "Evaluated",
+            "Google_Docs_URL": "=https://docs.google.com/document/d/{{ $('20a - Create Google Doc').first().json.id }}/edit",
+            "PDF_Report_URL": "={{ $('22 - Upload PDF to Drive').first().json.webViewLink }}",
+            "Last_Updated": "={{ $now.toISO() }}",
+            "QA_Issues": ""
+          },
+          "matchingColumns": [
+            "Team_ID"
+          ],
+          "schema": [
+            {
+              "id": "Team_ID",
+              "displayName": "Team_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Team_Name",
+              "displayName": "Team_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Project_Title",
+              "displayName": "Project_Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Student_Names",
+              "displayName": "Student_Names",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Problem_Statement",
+              "displayName": "Problem_Statement",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "GitHub_URL",
+              "displayName": "GitHub_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Live_Website_URL",
+              "displayName": "Live_Website_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_Prompt",
+              "displayName": "Frontend_Prompt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_Prompt",
+              "displayName": "Backend_Prompt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Submission_ID",
+              "displayName": "Submission_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Submission_Version",
+              "displayName": "Submission_Version",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evaluation_Status",
+              "displayName": "Evaluation_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Processing_Attempts",
+              "displayName": "Processing_Attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QA_Status",
+              "displayName": "QA_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QA_Issues",
+              "displayName": "QA_Issues",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Last_Updated",
+              "displayName": "Last_Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Deployment_Score",
+              "displayName": "Deployment_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_Score",
+              "displayName": "Frontend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_Score",
+              "displayName": "Backend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evidence_Score",
+              "displayName": "Evidence_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Prompt_Engineering_Score",
+              "displayName": "Prompt_Engineering_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Score",
+              "displayName": "Total_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Combined_CLEAR",
+              "displayName": "Combined_CLEAR",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Classification",
+              "displayName": "Classification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Confidence",
+              "displayName": "Confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_CLEAR_JSON",
+              "displayName": "Frontend_CLEAR_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_CLEAR_JSON",
+              "displayName": "Backend_CLEAR_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Google_Docs_URL",
+              "displayName": "Google_Docs_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "PDF_Report_URL",
+              "displayName": "PDF_Report_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Faculty_Adjusted_Score",
+              "displayName": "Faculty_Adjusted_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "964e9c19-eae7-4821-99a3-1930652e84a2",
+      "name": "23 - Update Master Sheet Evaluated",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        5392,
+        400
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 3
+      },
+      "id": "427d91b3-110d-4940-9cd7-72aeb486df55",
+      "name": "23b - Wait 3s (Evaluated)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        6064,
+        400
+      ],
+      "webhookId": "556ef726-0dfb-4df8-ac36-c0f3aaf2bf4c"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Faculty Review"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Team_ID": "={{ $json.Team_ID }}",
+            "AI_Total_Score": "={{ $json.Total_Score }}",
+            "Faculty_Adjusted_Score": "",
+            "Review_Reason": "={{ $json.QA_Issues || ('Low confidence: ' + $json.Confidence) }}",
+            "Evidence_Notes": "={{ 'Classification: ' + $json.Classification + ' | Confidence: ' + $json.Confidence + ' | Repo: ' + $json.GitHub_URL + ' | Live: ' + $json.Live_Website_URL }}",
+            "Reviewer": "",
+            "Review_Status": "Pending Review",
+            "Faculty_Comments": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Team_ID",
+              "displayName": "Team_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "AI_Total_Score",
+              "displayName": "AI_Total_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Faculty_Adjusted_Score",
+              "displayName": "Faculty_Adjusted_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Review_Reason",
+              "displayName": "Review_Reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evidence_Notes",
+              "displayName": "Evidence_Notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Reviewer",
+              "displayName": "Reviewer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Review_Status",
+              "displayName": "Review_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Faculty_Comments",
+              "displayName": "Faculty_Comments",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5c0575c5-78a2-437f-9a60-d1deb3a43dc4",
+      "name": "18a - Log Faculty Review",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3696,
+        608
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Submissions"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Team_ID": "={{ $('16 - Score Calculator & QA Check').first().json.Team_ID }}",
+            "Evaluation_Status": "Review Required",
+            "Deployment_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Deployment_Score }}",
+            "Frontend_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Frontend_Score }}",
+            "Backend_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Backend_Score }}",
+            "Evidence_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Evidence_Score }}",
+            "Prompt_Engineering_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Prompt_Engineering_Score }}",
+            "Total_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Total_Score }}",
+            "Combined_CLEAR": "={{ $('16 - Score Calculator & QA Check').first().json.Combined_CLEAR }}",
+            "Classification": "={{ $('16 - Score Calculator & QA Check').first().json.Classification }}",
+            "Confidence": "={{ $('16 - Score Calculator & QA Check').first().json.Confidence }}",
+            "QA_Status": "={{ $('16 - Score Calculator & QA Check').first().json.QA_Status }}",
+            "QA_Issues": "={{ $('16 - Score Calculator & QA Check').first().json.QA_Issues }}",
+            "Last_Updated": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [
+            "Team_ID"
+          ],
+          "schema": [
+            {
+              "id": "Team_ID",
+              "displayName": "Team_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Team_Name",
+              "displayName": "Team_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Project_Title",
+              "displayName": "Project_Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Student_Names",
+              "displayName": "Student_Names",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Problem_Statement",
+              "displayName": "Problem_Statement",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "GitHub_URL",
+              "displayName": "GitHub_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Live_Website_URL",
+              "displayName": "Live_Website_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_Prompt",
+              "displayName": "Frontend_Prompt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_Prompt",
+              "displayName": "Backend_Prompt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Submission_ID",
+              "displayName": "Submission_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Submission_Version",
+              "displayName": "Submission_Version",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evaluation_Status",
+              "displayName": "Evaluation_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Processing_Attempts",
+              "displayName": "Processing_Attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QA_Status",
+              "displayName": "QA_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QA_Issues",
+              "displayName": "QA_Issues",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Last_Updated",
+              "displayName": "Last_Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Deployment_Score",
+              "displayName": "Deployment_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_Score",
+              "displayName": "Frontend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_Score",
+              "displayName": "Backend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evidence_Score",
+              "displayName": "Evidence_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Prompt_Engineering_Score",
+              "displayName": "Prompt_Engineering_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Score",
+              "displayName": "Total_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Combined_CLEAR",
+              "displayName": "Combined_CLEAR",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Classification",
+              "displayName": "Classification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Confidence",
+              "displayName": "Confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_CLEAR_JSON",
+              "displayName": "Frontend_CLEAR_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_CLEAR_JSON",
+              "displayName": "Backend_CLEAR_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Google_Docs_URL",
+              "displayName": "Google_Docs_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "PDF_Report_URL",
+              "displayName": "PDF_Report_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Faculty_Adjusted_Score",
+              "displayName": "Faculty_Adjusted_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "423bdfbf-32af-4ab8-81fd-0b01f97ca4c5",
+      "name": "18b - Mark Review Required",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3920,
+        608
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 3
+      },
+      "id": "26cf4843-6c96-4319-a214-4b6d3c23b7a5",
+      "name": "18d - Wait 3s (Review)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4144,
+        608
+      ],
+      "webhookId": "dd92214d-0ad2-4693-a729-396e129e8f77"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Faculty Review"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Team_ID": "={{ $('05 - Validate Submission').first().json.Team_ID }}",
+            "AI_Total_Score": "NOT SCORED",
+            "Faculty_Adjusted_Score": "",
+            "Review_Reason": "={{ $('05 - Validate Submission').first().json.validation_issues_text }}",
+            "Evidence_Notes": "={{ 'Incomplete Submission — Scoring Blocked | Team: ' + $('05 - Validate Submission').first().json.Team_Name + ' | Project: ' + $('05 - Validate Submission').first().json.Project_Title }}",
+            "Reviewer": "",
+            "Review_Status": "Missing Items Alert",
+            "Faculty_Comments": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Team_ID",
+              "displayName": "Team_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "AI_Total_Score",
+              "displayName": "AI_Total_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Faculty_Adjusted_Score",
+              "displayName": "Faculty_Adjusted_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Review_Reason",
+              "displayName": "Review_Reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evidence_Notes",
+              "displayName": "Evidence_Notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Reviewer",
+              "displayName": "Reviewer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Review_Status",
+              "displayName": "Review_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Faculty_Comments",
+              "displayName": "Faculty_Comments",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e7a29b41-9c3d-4e52-8a11-7d4f209c8a72",
+      "name": "07a2 - Log Missing Alert",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1888,
+        288
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "AI Evaluations"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Team_ID": "={{ $('16 - Score Calculator & QA Check').first().json.Team_ID }}",
+            "Submission_ID": "={{ $('16 - Score Calculator & QA Check').first().json.Submission_ID }}",
+            "Total_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Total_Score }}",
+            "Frontend_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Frontend_Score }}",
+            "Backend_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Backend_Score }}",
+            "Deployment_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Deployment_Score }}",
+            "Evidence_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Evidence_Score }}",
+            "Prompt_Engineering_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Prompt_Engineering_Score }}",
+            "Confidence": "={{ $('16 - Score Calculator & QA Check').first().json.Confidence }}",
+            "QA_Status": "PASS",
+            "Full_Evaluation_JSON": "={{ $('16 - Score Calculator & QA Check').first().json.full_evaluation_payload }}",
+            "Last_Updated": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [
+            "Team_ID"
+          ],
+          "schema": [
+            {
+              "id": "Team_ID",
+              "displayName": "Team_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Submission_ID",
+              "displayName": "Submission_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Score",
+              "displayName": "Total_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_Score",
+              "displayName": "Frontend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_Score",
+              "displayName": "Backend_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Deployment_Score",
+              "displayName": "Deployment_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evidence_Score",
+              "displayName": "Evidence_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Prompt_Engineering_Score",
+              "displayName": "Prompt_Engineering_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Confidence",
+              "displayName": "Confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QA_Status",
+              "displayName": "QA_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Full_Evaluation_JSON",
+              "displayName": "Full_Evaluation_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Last_Updated",
+              "displayName": "Last_Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "23a1f8c4-9b71-4c22-8f1a-55c92b7e1101",
+      "name": "23a1 - Log AI Evaluations",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        5616,
+        400
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY",
+          "cachedResultName": "AI Hackathon Evaluation Master Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1d-ArYZzzzF3I7-VOU7d4429c4mo-jLO2_KN9iM3VLyY/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "CLEAR Analysis"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Team_ID": "={{ $('16 - Score Calculator & QA Check').first().json.Team_ID }}",
+            "Frontend_CLEAR_JSON": "={{ $('16 - Score Calculator & QA Check').first().json.Frontend_CLEAR_JSON }}",
+            "Backend_CLEAR_JSON": "={{ $('16 - Score Calculator & QA Check').first().json.Backend_CLEAR_JSON }}",
+            "Combined_CLEAR": "={{ $('16 - Score Calculator & QA Check').first().json.Combined_CLEAR }}",
+            "Prompt_Engineering_Score": "={{ $('16 - Score Calculator & QA Check').first().json.Prompt_Engineering_Score }}",
+            "Overall_Assessment": "={{ $('16 - Score Calculator & QA Check').first().json.Overall_Assessment }}",
+            "Last_Updated": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [
+            "Team_ID"
+          ],
+          "schema": [
+            {
+              "id": "Team_ID",
+              "displayName": "Team_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Frontend_CLEAR_JSON",
+              "displayName": "Frontend_CLEAR_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Backend_CLEAR_JSON",
+              "displayName": "Backend_CLEAR_JSON",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Combined_CLEAR",
+              "displayName": "Combined_CLEAR",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Prompt_Engineering_Score",
+              "displayName": "Prompt_Engineering_Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Overall_Assessment",
+              "displayName": "Overall_Assessment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Last_Updated",
+              "displayName": "Last_Updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "23a2d4e9-6a13-4b88-9c3d-88f14c6a2202",
+      "name": "23a2 - Log CLEAR Analysis",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        5840,
+        400
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "TsAKvXVd1U0m2vET",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "01 - Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "02 - Read Submissions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 - Read Submissions": {
+      "main": [
+        [
+          {
+            "node": "03 - Filter Pending Batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 - Filter Pending Batch": {
+      "main": [
+        [
+          {
+            "node": "04 - Loop Over Teams",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "24 - Read All Submissions for Stats": {
+      "main": [
+        [
+          {
+            "node": "25 - Compute Analytics & Sort Leaderboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "25 - Compute Analytics & Sort Leaderboard": {
+      "main": [
+        [
+          {
+            "node": "26a - Append Analytics",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "26b - Split Leaderboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "26b - Split Leaderboard": {
+      "main": [
+        [
+          {
+            "node": "27 - Update Leaderboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 - Validate Submission": {
+      "main": [
+        [
+          {
+            "node": "06 - IF Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 - IF Valid": {
+      "main": [
+        [
+          {
+            "node": "07b - Mark Processing",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "07a - Mark Incomplete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07b - Mark Processing": {
+      "main": [
+        [
+          {
+            "node": "08 - GitHub Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 - GitHub Metadata": {
+      "main": [
+        [
+          {
+            "node": "09 - GitHub File Tree",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 - GitHub File Tree": {
+      "main": [
+        [
+          {
+            "node": "10 - GitHub README",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 - GitHub README": {
+      "main": [
+        [
+          {
+            "node": "11 - Browserless Website Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 - Browserless Website Audit": {
+      "main": [
+        [
+          {
+            "node": "12 - Build Evidence JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "12 - Build Evidence JSON": {
+      "main": [
+        [
+          {
+            "node": "14a - Frontend Evaluator",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "14b - Backend Evaluator",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "14c - CLEAR Evaluator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "14a - Frontend Evaluator": {
+      "main": [
+        [
+          {
+            "node": "15 - Merge Evaluations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "14b - Backend Evaluator": {
+      "main": [
+        [
+          {
+            "node": "15 - Merge Evaluations",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "14c - CLEAR Evaluator": {
+      "main": [
+        [
+          {
+            "node": "15 - Merge Evaluations",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "07a - Mark Incomplete": {
+      "main": [
+        [
+          {
+            "node": "07a2 - Log Missing Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 - Loop Over Teams": {
+      "main": [
+        [
+          {
+            "node": "24 - Read All Submissions for Stats",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "05 - Validate Submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "15 - Merge Evaluations": {
+      "main": [
+        [
+          {
+            "node": "16 - Score Calculator & QA Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "16 - Score Calculator & QA Check": {
+      "main": [
+        [
+          {
+            "node": "17 - IF QA Pass",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "17 - IF QA Pass": {
+      "main": [
+        [
+          {
+            "node": "18c - Report Synthesis",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "18a - Log Faculty Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "18c - Report Synthesis": {
+      "main": [
+        [
+          {
+            "node": "19 - Build Styled HTML & Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "19 - Build Styled HTML & Text": {
+      "main": [
+        [
+          {
+            "node": "20a - Create Google Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "20a - Create Google Doc": {
+      "main": [
+        [
+          {
+            "node": "20b - Fill Google Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "20b - Fill Google Doc": {
+      "main": [
+        [
+          {
+            "node": "21 - Export Doc as PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "21 - Export Doc as PDF": {
+      "main": [
+        [
+          {
+            "node": "22 - Upload PDF to Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "22 - Upload PDF to Drive": {
+      "main": [
+        [
+          {
+            "node": "23 - Update Master Sheet Evaluated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "23 - Update Master Sheet Evaluated": {
+      "main": [
+        [
+          {
+            "node": "23a1 - Log AI Evaluations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "23b - Wait 3s (Evaluated)": {
+      "main": [
+        [
+          {
+            "node": "04 - Loop Over Teams",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "18a - Log Faculty Review": {
+      "main": [
+        [
+          {
+            "node": "18b - Mark Review Required",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "18b - Mark Review Required": {
+      "main": [
+        [
+          {
+            "node": "18d - Wait 3s (Review)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "18d - Wait 3s (Review)": {
+      "main": [
+        [
+          {
+            "node": "04 - Loop Over Teams",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07a2 - Log Missing Alert": {
+      "main": [
+        [
+          {
+            "node": "04 - Loop Over Teams",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "23a1 - Log AI Evaluations": {
+      "main": [
+        [
+          {
+            "node": "23a2 - Log CLEAR Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "23a2 - Log CLEAR Analysis": {
+      "main": [
+        [
+          {
+            "node": "23b - Wait 3s (Evaluated)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "bd5583f8-1469-4e85-9024-b7044922f4a1",
+  "meta": {
+    "instanceId": "5d0e1e890c1e18d7d17354a845259d5f301f71f6e1bf3d190e0f1f457df39a64"
+  },
+  "nodeGroups": [
+    {
+      "id": "afd17368-c2d2-4d01-8ce9-d7988ebcbd49",
+      "name": "Load pending teams",
+      "nodeIds": [
+        "2dc79e9c-614a-40ce-a964-a506514274f1",
+        "fce0ac51-f848-4b22-9a0f-a6c75b27cdb0"
+      ],
+      "description": "Reads the Submissions sheet every 5 minutes and keeps up to 5 teams still waiting for evaluation"
+    },
+    {
+      "id": "3259c92d-657f-4216-a546-ac42254b8af7",
+      "name": "Check submission",
+      "nodeIds": [
+        "d2003f1b-4da3-4e9d-8883-925e519242f8",
+        "70b09fef-a8fc-49ae-947f-41133fcdd8bf"
+      ],
+      "description": "Strictly enforces all 9 mandatory fields (team metadata, problem statement, prompts, GitHub, and live URL); incomplete submissions are blocked from scoring and logged as Missing Items Alert"
+    },
+    {
+      "id": "1af78aaa-19ed-420f-9ecd-852be0b327cf",
+      "name": "Collect project evidence",
+      "nodeIds": [
+        "241742ec-4adc-4510-9f08-197792b9b280",
+        "4b085be5-16b9-42d8-adec-5f5088c73915",
+        "438c0032-8200-44a8-89de-55ce4d8171f0",
+        "c954cb63-ccf0-47ba-ae6c-deb5903ab4d4",
+        "1e9a3fe2-c365-4540-9cdd-f855292302df"
+      ],
+      "description": "Marks the team Processing, then pulls GitHub repo details, README and a full Browserless headless-Chrome audit of the live site (JS rendering, DOM elements, and console errors)"
+    },
+    {
+      "id": "abdf8697-4ddd-4b74-8f1f-e36afc629421",
+      "name": "Score project",
+      "nodeIds": [
+        "0eaf31a0-e512-4c3d-a978-fa92d4c9ab51",
+        "fdf0a4ae-ce22-4eb0-95f0-918389052f6a",
+        "be71fc67-5056-46b2-8965-ed14b6ccbcbd",
+        "a55aa479-f6dd-49d7-b8cf-2fb3cf55e45d",
+        "40753491-26b5-4144-b9fe-588a7dcca4e3",
+        "ba6abaf4-4925-4a23-9aa1-d64ce473ef59"
+      ],
+      "description": "Builds the GitHub + live-website evidence pack, runs frontend, backend, and CLEAR prompt AI evaluators, then totals scores and runs QA"
+    },
+    {
+      "id": "b1d37fcc-7b42-441c-b1be-8dd8251f766b",
+      "name": "Route to faculty review",
+      "nodeIds": [
+        "5c0575c5-78a2-437f-9a60-d1deb3a43dc4",
+        "423bdfbf-32af-4ab8-81fd-0b01f97ca4c5",
+        "26cf4843-6c96-4319-a214-4b6d3c23b7a5"
+      ],
+      "description": "Logs QA failures to the Faculty Review tab, flags the team Review Required and moves to the next team"
+    },
+    {
+      "id": "70251902-6fbf-4cae-9ad8-15fa9c34295d",
+      "name": "Generate report",
+      "nodeIds": [
+        "362e5cec-9fde-4500-bf0f-597e374ef0de",
+        "bc88c9f0-113c-4cbf-97c1-97f5cf6edf29",
+        "4629b57d-3f2e-4b33-bc91-3a0cabbe06f7",
+        "578c2b1a-cd4a-4ed9-9edc-5806750b5714",
+        "3b313713-c29e-4a64-924b-3a8c3d09fe42",
+        "d95045dd-cd41-482e-82c9-245165a42115",
+        "964e9c19-eae7-4821-99a3-1930652e84a2",
+        "427d91b3-110d-4940-9cd7-72aeb486df55",
+        "23a1f8c4-9b71-4c22-8f1a-55c92b7e1101",
+        "23a2d4e9-6a13-4b88-9c3d-88f14c6a2202"
+      ],
+      "description": "Writes the report, saves it as a Google Doc, exports PDF to Evaluation Reports folder, updates Submissions, AI Evaluations, and CLEAR Analysis tabs, then moves on"
+    },
+    {
+      "id": "b72061db-cd2c-4fc7-91e4-dfcb71254bd6",
+      "name": "Publish analytics",
+      "nodeIds": [
+        "8f62dd49-919a-4cfb-92e5-26d7e3a1f565",
+        "996f206b-6e98-4e08-a501-003fe8568289",
+        "9c80ca53-6816-4458-a1aa-dd49252440cd",
+        "2bce2039-55fa-4293-b3c3-92c8ce1e6ec9",
+        "b81d4ffc-5bbf-476d-a86a-3707541a456d"
+      ],
+      "description": "After the batch, recomputes totals and ranks, appends analytics and updates the Leaderboard tab"
+    }
+  ],
+  "id": "LHp3uYZHmTuKl6t8",
+  "tags": []
+}
