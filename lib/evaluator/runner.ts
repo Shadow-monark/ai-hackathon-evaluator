@@ -4,6 +4,8 @@ import type {
   MasterDatabase,
   StepTrace,
   SubmissionRow,
+  TeacherEvaluation,
+  TeacherRecommendation,
   WorkflowRunLog,
 } from "@/lib/types";
 import {
@@ -16,12 +18,19 @@ import {
   computeDeterministicScores,
 } from "@/lib/evaluator/evidence";
 import {
+  buildTeacherReport,
+  classifyScore,
   computeQaAndTotals,
   runEvaluators,
   synthesizeReport,
 } from "@/lib/evaluator/ai-scoring";
 import { computeAnalyticsAndLeaderboard } from "@/lib/evaluator/analytics";
-import { mutateDatabase, readConfig } from "@/lib/storage";
+import {
+  appendAuditLog,
+  mutateDatabase,
+  readConfig,
+  syncAssignedEvaluatorsOnSubmission,
+} from "@/lib/storage";
 
 function upsertByTeamId<T extends { Team_ID: string }>(
   list: T[],
@@ -35,16 +44,25 @@ function upsertByTeamId<T extends { Team_ID: string }>(
   }
 }
 
+function upsertFacultyReview(db: MasterDatabase, record: FacultyReviewRow): void {
+  const idx = db.facultyReview.findIndex((r) => r.Team_ID === record.Team_ID);
+  if (idx >= 0) {
+    db.facultyReview[idx] = record;
+  } else {
+    db.facultyReview.push(record);
+  }
+}
+
 async function processSingleTeam(
   db: MasterDatabase,
   rawRow: SubmissionRow,
   steps: StepTrace[],
   cfg: Awaited<ReturnType<typeof readConfig>>
-): Promise<"live-gemini" | "built-in-rubric"> {
-  let engineMode: "live-gemini" | "built-in-rubric" = "built-in-rubric";
+): Promise<"live-gemini" | "teacher-and-deterministic"> {
+  let engineMode: "live-gemini" | "teacher-and-deterministic" =
+    "teacher-and-deterministic";
   const tStart = Date.now();
 
-  // 05 - Validate Submission
   const validated = validateSubmission(rawRow, true);
   steps.push({
     node: `05 - Validate Submission (${rawRow.Team_ID})`,
@@ -56,18 +74,17 @@ async function processSingleTeam(
         : validated.validation_issues_text,
   });
 
-  // 06 - IF Valid -> false branch (07a / 07a2)
   if (validated.validation_status === "INCOMPLETE") {
     const now = new Date().toISOString();
-    const updatedRow: SubmissionRow = {
+    const updatedRow: SubmissionRow = syncAssignedEvaluatorsOnSubmission(db, {
       ...validated.submission,
       Evaluation_Status: "Incomplete",
       QA_Status: "MISSING_ITEMS_ALERT",
       QA_Issues: validated.validation_issues_text,
       Last_Updated: now,
-    };
+    });
     upsertByTeamId(db.submissions, updatedRow);
-    db.facultyReview.push({
+    upsertFacultyReview(db, {
       Team_ID: updatedRow.Team_ID,
       AI_Total_Score: "NOT SCORED",
       Faculty_Adjusted_Score: "",
@@ -87,12 +104,11 @@ async function processSingleTeam(
     return engineMode;
   }
 
-  // 07b - Mark Processing
-  const processingRow: SubmissionRow = {
+  const processingRow: SubmissionRow = syncAssignedEvaluatorsOnSubmission(db, {
     ...validated.submission,
     Evaluation_Status: "Processing",
     Last_Updated: new Date().toISOString(),
-  };
+  });
   upsertByTeamId(db.submissions, processingRow);
   steps.push({
     node: `07b - Mark Processing (${rawRow.Team_ID})`,
@@ -101,7 +117,6 @@ async function processSingleTeam(
     detail: `Processing attempt #${processingRow.Processing_Attempts}`,
   });
 
-  // 08/09/10 GitHub + 11 Website Audit
   const tEv = Date.now();
   const [{ accessible, evidence: repoEvidence }, websiteEvidence] =
     await Promise.all([
@@ -113,14 +128,17 @@ async function processSingleTeam(
       auditLiveWebsite(processingRow.Live_Website_URL, cfg.browserlessToken),
     ]);
 
+  const repoEvidenceJson = JSON.stringify(repoEvidence);
+  const websiteEvidenceJson = JSON.stringify(websiteEvidence);
+
   steps.push({
     node: `08-11 - GitHub & Live Website Audit (${rawRow.Team_ID})`,
-    status: accessible || websiteEvidence.load_status === "loaded" ? "ok" : "warn",
+    status:
+      accessible || websiteEvidence.load_status === "loaded" ? "ok" : "warn",
     durationMs: Date.now() - tEv,
     detail: `GitHub: ${repoEvidence.repository_access} (${repoEvidence.files_inspected.length} files) | Website HTTP ${websiteEvidence.http_status} (${websiteEvidence.load_status})`,
   });
 
-  // 12 - Build Evidence JSON
   const { deployment_score, evidence_score } = computeDeterministicScores(
     repoEvidence,
     accessible,
@@ -133,7 +151,6 @@ async function processSingleTeam(
     detail: `Deployment=${deployment_score}/20, Evidence=${evidence_score}/15`,
   });
 
-  // 14a/14b/14c - Evaluators
   const tAi = Date.now();
   const evalOut = await runEvaluators({
     submission: processingRow,
@@ -143,14 +160,92 @@ async function processSingleTeam(
     geminiModel: cfg.geminiModel,
   });
   engineMode = evalOut.engineMode;
+
+  const now = new Date().toISOString();
+
+  // If Gemini is unconfigured or errored: DO NOT invent fake AI scores!
+  // Save real deterministic Deployment/Evidence/CLEAR metrics & route to assigned Teacher Evaluators.
+  if (evalOut.status !== "ok") {
+    const combinedClear = evalOut.clear.combined_clear;
+    const promptScore = Number(((combinedClear / 50) * 20).toFixed(2));
+    const feClearJson = JSON.stringify(evalOut.clear.frontend_clear);
+    const beClearJson = JSON.stringify(evalOut.clear.backend_clear);
+    const reason =
+      evalOut.status === "not-configured"
+        ? "Gemini API key not configured — deterministic GitHub/Deployment verification complete; awaiting Teacher Evaluator scoring"
+        : `Live Gemini AI error (${evalOut.errorDetail ?? "unknown"}); routed to Teacher Evaluator scoring without fabricated AI scores`;
+
+    steps.push({
+      node: `14a/14b/14c - Evaluators (${rawRow.Team_ID})`,
+      status: evalOut.status === "not-configured" ? "skipped" : "warn",
+      durationMs: Date.now() - tAi,
+      detail: evalOut.notes.join(" "),
+    });
+
+    const updatedSub: SubmissionRow = syncAssignedEvaluatorsOnSubmission(db, {
+      ...processingRow,
+      Evaluation_Status: "Review Required",
+      Deployment_Score: deployment_score,
+      Frontend_Score: "",
+      Backend_Score: "",
+      Evidence_Score: evidence_score,
+      Prompt_Engineering_Score: promptScore,
+      Total_Score: "",
+      Combined_CLEAR: combinedClear,
+      Classification: "Awaiting Teacher",
+      Confidence: "",
+      Frontend_CLEAR_JSON: feClearJson,
+      Backend_CLEAR_JSON: beClearJson,
+      QA_Status: "REVIEW_REQUIRED",
+      QA_Issues: reason,
+      AI_Engine_Used:
+        evalOut.status === "not-configured" ? "not-configured" : "error",
+      Repo_Evidence_JSON: repoEvidenceJson,
+      Website_Evidence_JSON: websiteEvidenceJson,
+      Last_Updated: now,
+    });
+    upsertByTeamId(db.submissions, updatedSub);
+
+    upsertByTeamId(db.clearAnalysis, {
+      Team_ID: processingRow.Team_ID,
+      Frontend_CLEAR_JSON: feClearJson,
+      Backend_CLEAR_JSON: beClearJson,
+      Combined_CLEAR: combinedClear,
+      Prompt_Engineering_Score: promptScore,
+      Overall_Assessment: evalOut.clear.overall_assessment,
+      Last_Updated: now,
+    });
+
+    upsertFacultyReview(db, {
+      Team_ID: processingRow.Team_ID,
+      AI_Total_Score: "NOT SCORED",
+      Faculty_Adjusted_Score: "",
+      Review_Reason: reason,
+      Evidence_Notes: `Deployment: ${deployment_score}/20 | Evidence: ${evidence_score}/15 | Repo: ${processingRow.GitHub_URL} | Live: ${processingRow.Live_Website_URL}`,
+      Reviewer: "",
+      Review_Status: "Pending Review",
+      Faculty_Comments: "",
+      Updated_At: now,
+    });
+
+    steps.push({
+      node: `18a/18b - Route to Assigned Teachers (${rawRow.Team_ID})`,
+      status: "ok",
+      durationMs: 1,
+      detail:
+        "Deterministic GitHub & deployment evidence saved; team ready for Teacher Evaluator scoring",
+    });
+    return engineMode;
+  }
+
+  // Live Gemini succeeded
   steps.push({
     node: `14a/14b/14c - Evaluators (${rawRow.Team_ID})`,
     status: "ok",
     durationMs: Date.now() - tAi,
-    detail: `Engine: ${evalOut.engineMode} | FE=${evalOut.frontend.frontend_score}/20, BE=${evalOut.backend.backend_score}/25 (${evalOut.backend.backend_status}), CLEAR=${evalOut.clear.combined_clear}/50`,
+    detail: `Engine: live-gemini | FE=${evalOut.frontend.frontend_score}/20, BE=${evalOut.backend.backend_score}/25 (${evalOut.backend.backend_status}), CLEAR=${evalOut.clear.combined_clear}/50`,
   });
 
-  // 16 - Score Calculator & QA Check
   const qa = computeQaAndTotals({
     submission: processingRow,
     deployment_score,
@@ -167,11 +262,8 @@ async function processSingleTeam(
     detail: `Total=${qa.Total_Score}/100 (${qa.Classification}) | Confidence=${qa.Confidence} | QA=${qa.QA_Status}${qa.QA_Issues ? ` (${qa.QA_Issues})` : ""}`,
   });
 
-  const now = new Date().toISOString();
-
-  // 17 - IF QA Pass -> false branch (18a / 18b)
   if (qa.QA_Status !== "PASS") {
-    db.facultyReview.push({
+    upsertFacultyReview(db, {
       Team_ID: processingRow.Team_ID,
       AI_Total_Score: qa.Total_Score,
       Faculty_Adjusted_Score: "",
@@ -182,24 +274,30 @@ async function processSingleTeam(
       Faculty_Comments: "",
       Updated_At: now,
     });
-    upsertByTeamId(db.submissions, {
-      ...processingRow,
-      Evaluation_Status: "Review Required",
-      Deployment_Score: qa.Deployment_Score,
-      Frontend_Score: qa.Frontend_Score,
-      Backend_Score: qa.Backend_Score,
-      Evidence_Score: qa.Evidence_Score,
-      Prompt_Engineering_Score: qa.Prompt_Engineering_Score,
-      Total_Score: qa.Total_Score,
-      Combined_CLEAR: qa.Combined_CLEAR,
-      Classification: qa.Classification,
-      Confidence: qa.Confidence,
-      Frontend_CLEAR_JSON: qa.Frontend_CLEAR_JSON,
-      Backend_CLEAR_JSON: qa.Backend_CLEAR_JSON,
-      QA_Status: qa.QA_Status,
-      QA_Issues: qa.QA_Issues,
-      Last_Updated: now,
-    });
+    upsertByTeamId(
+      db.submissions,
+      syncAssignedEvaluatorsOnSubmission(db, {
+        ...processingRow,
+        Evaluation_Status: "Review Required",
+        Deployment_Score: qa.Deployment_Score,
+        Frontend_Score: qa.Frontend_Score,
+        Backend_Score: qa.Backend_Score,
+        Evidence_Score: qa.Evidence_Score,
+        Prompt_Engineering_Score: qa.Prompt_Engineering_Score,
+        Total_Score: qa.Total_Score,
+        Combined_CLEAR: qa.Combined_CLEAR,
+        Classification: qa.Classification,
+        Confidence: qa.Confidence,
+        Frontend_CLEAR_JSON: qa.Frontend_CLEAR_JSON,
+        Backend_CLEAR_JSON: qa.Backend_CLEAR_JSON,
+        QA_Status: qa.QA_Status,
+        QA_Issues: qa.QA_Issues,
+        AI_Engine_Used: "live-gemini",
+        Repo_Evidence_JSON: repoEvidenceJson,
+        Website_Evidence_JSON: websiteEvidenceJson,
+        Last_Updated: now,
+      })
+    );
     steps.push({
       node: `18a/18b - Route to Faculty Review (${rawRow.Team_ID})`,
       status: "warn",
@@ -209,7 +307,6 @@ async function processSingleTeam(
     return engineMode;
   }
 
-  // 18c / 19 / 20-22 Report Synthesis & Persistence
   const tRep = Date.now();
   const report = await synthesizeReport({
     submission: processingRow,
@@ -225,31 +322,37 @@ async function processSingleTeam(
     reportTitle: report.reportTitle,
     reportText: report.reportText,
     html: report.html,
-    engineMode,
+    engineMode: "live-gemini",
     generatedAt: now,
   };
 
   const reportUrl = `/api/reports/${encodeURIComponent(processingRow.Team_ID)}?format=html`;
-  upsertByTeamId(db.submissions, {
-    ...processingRow,
-    Deployment_Score: qa.Deployment_Score,
-    Frontend_Score: qa.Frontend_Score,
-    Backend_Score: qa.Backend_Score,
-    Evidence_Score: qa.Evidence_Score,
-    Prompt_Engineering_Score: qa.Prompt_Engineering_Score,
-    Total_Score: qa.Total_Score,
-    Combined_CLEAR: qa.Combined_CLEAR,
-    Classification: qa.Classification,
-    Confidence: qa.Confidence,
-    Frontend_CLEAR_JSON: qa.Frontend_CLEAR_JSON,
-    Backend_CLEAR_JSON: qa.Backend_CLEAR_JSON,
-    QA_Status: "PASS",
-    QA_Issues: "",
-    Evaluation_Status: "Evaluated",
-    Google_Docs_URL: reportUrl,
-    PDF_Report_URL: reportUrl,
-    Last_Updated: now,
-  });
+  upsertByTeamId(
+    db.submissions,
+    syncAssignedEvaluatorsOnSubmission(db, {
+      ...processingRow,
+      Deployment_Score: qa.Deployment_Score,
+      Frontend_Score: qa.Frontend_Score,
+      Backend_Score: qa.Backend_Score,
+      Evidence_Score: qa.Evidence_Score,
+      Prompt_Engineering_Score: qa.Prompt_Engineering_Score,
+      Total_Score: qa.Total_Score,
+      Combined_CLEAR: qa.Combined_CLEAR,
+      Classification: qa.Classification,
+      Confidence: qa.Confidence,
+      Frontend_CLEAR_JSON: qa.Frontend_CLEAR_JSON,
+      Backend_CLEAR_JSON: qa.Backend_CLEAR_JSON,
+      QA_Status: "PASS",
+      QA_Issues: "",
+      Evaluation_Status: "Evaluated",
+      Google_Docs_URL: reportUrl,
+      PDF_Report_URL: reportUrl,
+      AI_Engine_Used: "live-gemini",
+      Repo_Evidence_JSON: repoEvidenceJson,
+      Website_Evidence_JSON: websiteEvidenceJson,
+      Last_Updated: now,
+    })
+  );
 
   upsertByTeamId(db.aiEvaluations, {
     Team_ID: processingRow.Team_ID,
@@ -288,6 +391,7 @@ async function processSingleTeam(
 
 export async function runWorkflowBatch(options?: {
   teamId?: string;
+  actorId?: string;
 }): Promise<{ runLog: WorkflowRunLog; database: MasterDatabase }> {
   const cfg = await readConfig();
   const startedAt = new Date().toISOString();
@@ -310,15 +414,14 @@ export async function runWorkflowBatch(options?: {
           : "No Pending or Retry Pending submissions found",
     });
 
-    let engineMode: "live-gemini" | "built-in-rubric" = cfg.geminiApiKey
+    let engineMode: "live-gemini" | "teacher-and-deterministic" = cfg.geminiApiKey
       ? "live-gemini"
-      : "built-in-rubric";
+      : "teacher-and-deterministic";
 
     for (const row of targetTeams) {
       engineMode = await processSingleTeam(db, row, steps, cfg);
     }
 
-    // 24-27 Compute Analytics & Sort Leaderboard
     const tStats = Date.now();
     const { analytics, leaderboard } = computeAnalyticsAndLeaderboard(
       db.submissions
@@ -351,6 +454,15 @@ export async function runWorkflowBatch(options?: {
       db.runLogs = db.runLogs.slice(0, 20);
     }
 
+    appendAuditLog(db, {
+      actorRole: "admin",
+      actorId: options?.actorId ?? "admin",
+      action: "WORKFLOW_RUN",
+      target: options?.teamId ?? "batch",
+      outcome: "success",
+      detail: `Processed ${targetTeams.length} team(s) using ${engineMode}`,
+    });
+
     return { runLog, database: db };
   });
 }
@@ -360,6 +472,7 @@ export async function approveFacultyReview(params: {
   facultyAdjustedScore: number;
   reviewer: string;
   facultyComments: string;
+  actorId?: string;
 }): Promise<MasterDatabase> {
   return mutateDatabase(async (db) => {
     const now = new Date().toISOString();
@@ -372,48 +485,29 @@ export async function approveFacultyReview(params: {
 
     const existing = db.submissions[subIdx];
     const score = Math.max(0, Math.min(100, Number(params.facultyAdjustedScore)));
-    let classification = "Poor";
-    if (score >= 90) classification = "Excellent";
-    else if (score >= 80) classification = "Very Good";
-    else if (score >= 70) classification = "Good";
-    else if (score >= 60) classification = "Satisfactory";
-    else if (score >= 50) classification = "Needs Improvement";
+    const classification = classifyScore(score);
 
-    db.submissions[subIdx] = {
+    db.submissions[subIdx] = syncAssignedEvaluatorsOnSubmission(db, {
       ...existing,
       Faculty_Adjusted_Score: score,
       Classification: classification,
       Evaluation_Status: "Approved",
       QA_Status: "PASS",
       Last_Updated: now,
-    };
+    });
 
-    const reviewIdx = db.facultyReview.findIndex(
-      (r) => r.Team_ID === params.teamId
-    );
-    const updatedReview: FacultyReviewRow = {
+    upsertFacultyReview(db, {
       Team_ID: params.teamId,
       AI_Total_Score:
         existing.Total_Score !== "" ? Number(existing.Total_Score) : "NOT SCORED",
       Faculty_Adjusted_Score: score,
-      Review_Reason:
-        reviewIdx >= 0
-          ? db.facultyReview[reviewIdx].Review_Reason
-          : existing.QA_Issues || "Manual Faculty Review",
-      Evidence_Notes:
-        reviewIdx >= 0
-          ? db.facultyReview[reviewIdx].Evidence_Notes
-          : `Repo: ${existing.GitHub_URL} | Live: ${existing.Live_Website_URL}`,
+      Review_Reason: existing.QA_Issues || "Manual Faculty Review",
+      Evidence_Notes: `Repo: ${existing.GitHub_URL} | Live: ${existing.Live_Website_URL}`,
       Reviewer: params.reviewer.trim() || "Faculty Admin",
       Review_Status: "Approved",
       Faculty_Comments: params.facultyComments.trim(),
       Updated_At: now,
-    };
-    if (reviewIdx >= 0) {
-      db.facultyReview[reviewIdx] = updatedReview;
-    } else {
-      db.facultyReview.push(updatedReview);
-    }
+    });
 
     const { analytics, leaderboard } = computeAnalyticsAndLeaderboard(
       db.submissions
@@ -428,7 +522,7 @@ export async function approveFacultyReview(params: {
       trigger: "faculty-sync",
       batchSize: 1,
       processedTeams: [params.teamId],
-      engineMode: "built-in-rubric",
+      engineMode: "teacher-and-deterministic",
       steps: [
         {
           node: "Faculty Sync -> Submissions + Leaderboard",
@@ -439,6 +533,226 @@ export async function approveFacultyReview(params: {
       ],
     });
 
+    appendAuditLog(db, {
+      actorRole: "admin",
+      actorId: params.actorId ?? "admin",
+      action: "FACULTY_OVERRIDE_APPROVED",
+      target: params.teamId,
+      outcome: "success",
+      detail: `Adjusted score set to ${score}/100 (${classification}) by ${params.reviewer.trim() || "Faculty Admin"}`,
+    });
+
     return db;
+  });
+}
+
+/**
+ * Records a Teacher Evaluator's rubric assessment, updates team scores, report, and Leaderboard.
+ */
+export async function submitTeacherEvaluation(params: {
+  teamId: string;
+  evaluatorId: string;
+  evaluatorName: string;
+  deploymentScore: number;
+  frontendScore: number;
+  backendScore: number;
+  evidenceScore: number;
+  promptScore: number;
+  recommendation: TeacherRecommendation;
+  strengths: string;
+  improvements: string;
+  comments: string;
+}): Promise<{
+  evaluation: TeacherEvaluation;
+  database: MasterDatabase;
+}> {
+  return mutateDatabase(async (db) => {
+    const now = new Date().toISOString();
+    const assignIdx = db.assignments.findIndex(
+      (a) => a.teamId === params.teamId && a.evaluatorId === params.evaluatorId
+    );
+    if (assignIdx === -1) {
+      throw new Error(
+        `Team ${params.teamId} is not assigned to evaluator ${params.evaluatorId}`
+      );
+    }
+    const subIdx = db.submissions.findIndex((s) => s.Team_ID === params.teamId);
+    if (subIdx === -1) {
+      throw new Error(`Submission '${params.teamId}' does not exist`);
+    }
+
+    const totalScore = Number(
+      (
+        params.deploymentScore +
+        params.frontendScore +
+        params.backendScore +
+        params.evidenceScore +
+        params.promptScore
+      ).toFixed(2)
+    );
+
+    const recordId = `${params.teamId}::${params.evaluatorId}`;
+    const evaluation: TeacherEvaluation = {
+      id: recordId,
+      teamId: params.teamId,
+      evaluatorId: params.evaluatorId,
+      evaluatorName: params.evaluatorName,
+      deploymentScore: params.deploymentScore,
+      frontendScore: params.frontendScore,
+      backendScore: params.backendScore,
+      evidenceScore: params.evidenceScore,
+      promptScore: params.promptScore,
+      totalScore,
+      recommendation: params.recommendation,
+      strengths: params.strengths,
+      improvements: params.improvements,
+      comments: params.comments,
+      submittedAt: now,
+    };
+
+    const existingEvalIdx = db.teacherEvaluations.findIndex(
+      (ev) => ev.id === recordId
+    );
+    if (existingEvalIdx >= 0) {
+      db.teacherEvaluations[existingEvalIdx] = evaluation;
+    } else {
+      db.teacherEvaluations.push(evaluation);
+    }
+
+    db.assignments[assignIdx] = {
+      ...db.assignments[assignIdx],
+      status: "Evaluated",
+      updatedAt: now,
+    };
+
+    const teamEvals = db.teacherEvaluations.filter(
+      (ev) => ev.teamId === params.teamId
+    );
+    const mean = (vals: number[]) =>
+      Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2));
+
+    const avgComponents = {
+      deployment: mean(teamEvals.map((e) => e.deploymentScore)),
+      frontend: mean(teamEvals.map((e) => e.frontendScore)),
+      backend: mean(teamEvals.map((e) => e.backendScore)),
+      evidence: mean(teamEvals.map((e) => e.evidenceScore)),
+      prompt: mean(teamEvals.map((e) => e.promptScore)),
+    };
+    const avgTotal = mean(teamEvals.map((e) => e.totalScore));
+    const classification = classifyScore(avgTotal);
+
+    const existingSub = db.submissions[subIdx];
+    const hasFlag = teamEvals.some(
+      (e) => e.recommendation === "Flag Plagiarism / Incomplete"
+    );
+    const needsRevision = teamEvals.some(
+      (e) => e.recommendation === "Needs Revision"
+    );
+    const nextStatus = hasFlag
+      ? "Review Required"
+      : needsRevision
+        ? "Review Required"
+        : "Approved";
+
+    const reportUrl = `/api/reports/${encodeURIComponent(params.teamId)}?format=html`;
+    const report = buildTeacherReport({
+      submission: existingSub,
+      evaluations: teamEvals,
+      avgTotal,
+      classification,
+      avgComponents,
+    });
+    db.reports[params.teamId] = {
+      teamId: params.teamId,
+      reportTitle: report.reportTitle,
+      reportText: report.reportText,
+      html: report.html,
+      engineMode:
+        existingSub.AI_Engine_Used === "live-gemini"
+          ? "live-gemini"
+          : "teacher-and-deterministic",
+      generatedAt: now,
+    };
+
+    const updatedSub = syncAssignedEvaluatorsOnSubmission(db, {
+      ...existingSub,
+      Deployment_Score:
+        existingSub.Deployment_Score !== ""
+          ? existingSub.Deployment_Score
+          : avgComponents.deployment,
+      Frontend_Score: avgComponents.frontend,
+      Backend_Score: avgComponents.backend,
+      Evidence_Score:
+        existingSub.Evidence_Score !== ""
+          ? existingSub.Evidence_Score
+          : avgComponents.evidence,
+      Prompt_Engineering_Score: avgComponents.prompt,
+      Teacher_Avg_Score: avgTotal,
+      Faculty_Adjusted_Score: nextStatus === "Approved" ? avgTotal : "",
+      Total_Score:
+        existingSub.Total_Score !== "" ? existingSub.Total_Score : avgTotal,
+      Classification: classification,
+      Evaluation_Status: nextStatus,
+      QA_Status: nextStatus === "Approved" ? "PASS" : "REVIEW_REQUIRED",
+      QA_Issues:
+        nextStatus === "Approved"
+          ? ""
+          : `Teacher flagged (${params.recommendation}): ${params.comments || "See teacher remarks"}`,
+      Google_Docs_URL: reportUrl,
+      PDF_Report_URL: reportUrl,
+      Last_Updated: now,
+    });
+    db.submissions[subIdx] = updatedSub;
+
+    upsertFacultyReview(db, {
+      Team_ID: params.teamId,
+      AI_Total_Score:
+        existingSub.AI_Engine_Used === "live-gemini" && existingSub.Total_Score !== ""
+          ? Number(existingSub.Total_Score)
+          : "NOT SCORED",
+      Faculty_Adjusted_Score: avgTotal,
+      Review_Reason: `Evaluated by ${teamEvals.map((e) => e.evaluatorName).join(", ")}`,
+      Evidence_Notes: `Recommendation: ${params.recommendation} | Repo: ${existingSub.GitHub_URL}`,
+      Reviewer: params.evaluatorName,
+      Review_Status:
+        nextStatus === "Approved" ? "Approved" : "Pending Review",
+      Faculty_Comments: params.comments || params.improvements || "Evaluated",
+      Updated_At: now,
+    });
+
+    const { analytics, leaderboard } = computeAnalyticsAndLeaderboard(
+      db.submissions
+    );
+    db.analytics.push(analytics);
+    db.leaderboard = leaderboard;
+
+    db.runLogs.unshift({
+      runId: crypto.randomUUID(),
+      startedAt: now,
+      finishedAt: now,
+      trigger: "teacher-eval",
+      batchSize: 1,
+      processedTeams: [params.teamId],
+      engineMode: "teacher-and-deterministic",
+      steps: [
+        {
+          node: `Teacher Evaluation (${params.evaluatorId} -> ${params.teamId})`,
+          status: nextStatus === "Approved" ? "ok" : "warn",
+          durationMs: 1,
+          detail: `${params.evaluatorName} scored ${totalScore}/100 (${params.recommendation}). Avg=${avgTotal}/100`,
+        },
+      ],
+    });
+
+    appendAuditLog(db, {
+      actorRole: "evaluator",
+      actorId: params.evaluatorId,
+      action: "TEACHER_EVALUATION_SUBMITTED",
+      target: params.teamId,
+      outcome: "success",
+      detail: `${params.evaluatorName} scored ${totalScore}/100 (${params.recommendation})`,
+    });
+
+    return { evaluation, database: db };
   });
 }

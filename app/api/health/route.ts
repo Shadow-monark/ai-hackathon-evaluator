@@ -1,19 +1,28 @@
 import { NextResponse } from "next/server";
-import { readConfig, readDatabase, toPublicConfigStatus } from "@/lib/storage";
+import { isAdminSetupRequired, listPublicEvaluators } from "@/lib/security/auth";
+import { readConfig, readDatabase } from "@/lib/storage";
 
 export async function GET() {
-  const [db, cfg] = await Promise.all([readDatabase(), readConfig()]);
+  const [db, cfg, evaluators, setupRequired] = await Promise.all([
+    readDatabase(),
+    readConfig(),
+    listPublicEvaluators(),
+    isAdminSetupRequired(),
+  ]);
+
+  const evaluatedCount = db.submissions.filter((s) =>
+    ["Evaluated", "Approved"].includes(s.Evaluation_Status)
+  ).length;
+
   return NextResponse.json({
     ok: true,
-    engineStatus: cfg.geminiApiKey ? "live-gemini" : "built-in-rubric",
+    setupRequired,
+    engineStatus: cfg.geminiApiKey ? "live-gemini" : "teacher-and-deterministic",
     counts: {
       submissions: db.submissions.length,
-      facultyReview: db.facultyReview.length,
-      aiEvaluations: db.aiEvaluations.length,
-      clearAnalysis: db.clearAnalysis.length,
-      analytics: db.analytics.length,
-      leaderboard: db.leaderboard.length,
+      evaluated: evaluatedCount,
+      evaluators: evaluators.filter((e) => e.active).length,
+      assignments: db.assignments.length,
     },
-    config: toPublicConfigStatus(cfg),
   });
 }

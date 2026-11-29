@@ -16,18 +16,23 @@ import {
   Loader2,
   Play,
   RefreshCw,
-  RotateCcw,
   ShieldAlert,
   Terminal,
+  Trash2,
+  UserCheck,
 } from "lucide-react";
 import type {
   ClearBreakdown,
+  EvaluatorAccount,
   MasterDatabase,
   WorkflowRunLog,
 } from "@/lib/types";
+import { escapeCsvCell, isSafeHttpUrlString } from "@/lib/security/validate";
+import { AdminMonitoringPanel } from "@/components/AdminMonitoringPanel";
 
 export type AdminView =
   | "overview"
+  | "monitoring"
   | "submissions"
   | "facultyReview"
   | "leaderboard"
@@ -36,10 +41,12 @@ export type AdminView =
 interface AdminConsoleProps {
   view: AdminView;
   database: MasterDatabase;
+  evaluators: EvaluatorAccount[];
   latestRun: WorkflowRunLog | null;
   onRefresh: () => Promise<void>;
+  onDatabaseUpdated: (db: MasterDatabase, evs?: EvaluatorAccount[]) => void;
   onRunBatch: (teamId?: string) => Promise<void>;
-  onResetDemo: () => Promise<void>;
+  onClearDatabase: () => Promise<void>;
   onOpenReport: (teamId: string) => void;
   running: boolean;
 }
@@ -79,10 +86,12 @@ function StatusBadge({ status }: { status: string }) {
 export function AdminConsole({
   view,
   database,
+  evaluators,
   latestRun,
   onRefresh,
+  onDatabaseUpdated,
   onRunBatch,
-  onResetDemo,
+  onClearDatabase,
   onOpenReport,
   running,
 }: AdminConsoleProps) {
@@ -158,13 +167,13 @@ export function AdminConsole({
       ...database.leaderboard.map((row) =>
         [
           row.Rank,
-          row.Team_ID,
-          `"${String(row.Team_Name).replace(/"/g, '""')}"`,
-          `"${String(row.Project_Title).replace(/"/g, '""')}"`,
+          escapeCsvCell(row.Team_ID),
+          escapeCsvCell(row.Team_Name),
+          escapeCsvCell(row.Project_Title),
           row.Final_Score,
           row.Prompt_Engineering_Score,
           row.Combined_CLEAR,
-          `"${String(row.Classification).replace(/"/g, '""')}"`,
+          escapeCsvCell(row.Classification),
         ].join(",")
       ),
     ];
@@ -190,7 +199,6 @@ export function AdminConsole({
         </div>
       )}
 
-      {/* VIEW 1: OVERVIEW (Batch Runner + KPI Glass Widgets + Latest Trace) */}
       {view === "overview" && (
         <div className="space-y-6">
           <section className="glass-widget rounded-[32px] p-6 sm:p-8">
@@ -200,7 +208,7 @@ export function AdminConsole({
                   Evaluation Pipeline Control
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  Run the 27-stage batch workflow across up to 5 pending submissions.
+                  Verify GitHub repos, live deployments & Gemini prompts across up to 5 pending teams.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -208,20 +216,20 @@ export function AdminConsole({
                   type="button"
                   disabled={running}
                   onClick={() => void onRunBatch()}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:opacity-60"
                 >
                   {running ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   ) : (
                     <Play className="h-4 w-4" aria-hidden="true" />
                   )}
-                  Run Evaluator Batch ({pendingCount} Pending)
+                  Run Verification Batch ({pendingCount} Pending)
                 </button>
                 <button
                   type="button"
                   disabled={running}
                   onClick={() => void onRefresh()}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-4 py-2.5 text-xs font-medium text-slate-700 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-4 py-2.5 text-xs font-medium text-slate-700 transition hover:bg-white"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   Refresh
@@ -229,11 +237,19 @@ export function AdminConsole({
                 <button
                   type="button"
                   disabled={running}
-                  onClick={() => void onResetDemo()}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-4 py-2.5 text-xs font-medium text-slate-700 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Clear all stored submissions, assignments, and evaluations to start a fresh hackathon?"
+                      )
+                    ) {
+                      void onClearDatabase();
+                    }
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50/75 px-4 py-2.5 text-xs font-medium text-rose-800 transition hover:bg-rose-100"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Reset Demo
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Clear Event DB
                 </button>
               </div>
             </div>
@@ -243,21 +259,11 @@ export function AdminConsole({
                 ["Submitted", latestAnalytics?.Total_Submitted ?? 0, "text-slate-900"],
                 ["Evaluated", latestAnalytics?.Total_Evaluated ?? 0, "text-emerald-700"],
                 ["Pending", latestAnalytics?.Total_Pending ?? 0, "text-sky-700"],
-                [
-                  "Review / Inc",
-                  latestAnalytics?.Total_Review_Required ?? 0,
-                  "text-amber-700",
-                ],
+                ["Review / Inc", latestAnalytics?.Total_Review_Required ?? 0, "text-amber-700"],
+                ["Active Teachers", evaluators.filter((e) => e.active).length, "text-indigo-700"],
                 [
                   "Avg Score",
                   latestAnalytics ? `${latestAnalytics.Avg_Total_Score}` : "0",
-                  "text-indigo-700",
-                ],
-                [
-                  "Deploy Pass",
-                  latestAnalytics
-                    ? `${latestAnalytics.Deployment_Pass_Rate_Pct}%`
-                    : "0%",
                   "text-emerald-700",
                 ],
               ].map(([label, value, color]) => (
@@ -290,7 +296,7 @@ export function AdminConsole({
 
             {!latestRun ? (
               <p className="glass-subwidget mt-4 rounded-2xl p-6 text-center text-sm text-slate-500">
-                Click &ldquo;Run Evaluator Batch&rdquo; above to see live node-by-node execution details.
+                No execution trace yet. Submit a team or run the verification pipeline above.
               </p>
             ) : (
               <div className="mt-4 space-y-2">
@@ -329,7 +335,14 @@ export function AdminConsole({
         </div>
       )}
 
-      {/* VIEW 2: SUBMISSIONS (Airy glass widget cards) */}
+      {view === "monitoring" && (
+        <AdminMonitoringPanel
+          database={database}
+          evaluators={evaluators}
+          onDataChanged={onDatabaseUpdated}
+        />
+      )}
+
       {view === "submissions" && (
         <section className="glass-widget space-y-5 rounded-[32px] p-6 sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -339,7 +352,7 @@ export function AdminConsole({
                 Submissions ({filteredSubmissions.length})
               </h2>
               <p className="mt-0.5 text-xs text-slate-600">
-                Filter teams or trigger single-team evaluation anytime.
+                Inspect submissions, teacher assignments, and trigger verification anytime.
               </p>
             </div>
 
@@ -363,130 +376,149 @@ export function AdminConsole({
             </div>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            {filteredSubmissions.map((row) => (
-              <div
-                key={row.Team_ID}
-                className="glass-subwidget flex flex-col justify-between rounded-[24px] p-5 transition hover:bg-white/65"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
+          {filteredSubmissions.length === 0 ? (
+            <div className="glass-subwidget rounded-2xl p-10 text-center text-xs text-slate-500">
+              No matching student submissions in the database.
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {filteredSubmissions.map((row) => {
+                const assigns = database.assignments.filter(
+                  (a) => a.teamId === row.Team_ID
+                );
+                return (
+                  <div
+                    key={row.Team_ID}
+                    className="glass-subwidget flex flex-col justify-between rounded-[24px] p-5 transition hover:bg-white/65"
+                  >
                     <div>
-                      <span className="font-mono text-xs font-semibold text-indigo-700">
-                        {row.Team_ID} · Attempt #{row.Processing_Attempts}
-                      </span>
-                      <h3 className="mt-1 text-base font-bold text-slate-900">
-                        {row.Project_Title || "Untitled Project"}
-                      </h3>
-                      <p className="text-xs text-slate-600">{row.Team_Name}</p>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="font-mono text-xs font-semibold text-indigo-700">
+                            {row.Team_ID} · Attempt #{row.Processing_Attempts}
+                          </span>
+                          <h3 className="mt-1 text-base font-bold text-slate-900">
+                            {row.Project_Title || "Untitled Project"}
+                          </h3>
+                          <p className="text-xs text-slate-600">{row.Team_Name}</p>
+                        </div>
+                        <StatusBadge status={row.Evaluation_Status} />
+                      </div>
+
+                      <p className="mt-3 line-clamp-2 text-xs text-slate-600">
+                        {row.Problem_Statement || "Missing problem statement"}
+                      </p>
+
+                      <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+                        {isSafeHttpUrlString(row.GitHub_URL) && (
+                          <a
+                            href={row.GitHub_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-slate-700 hover:text-indigo-700"
+                          >
+                            <GitBranch className="h-3 w-3" aria-hidden="true" />
+                            Repo
+                            <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                          </a>
+                        )}
+                        {isSafeHttpUrlString(row.Live_Website_URL) && (
+                          <a
+                            href={row.Live_Website_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-slate-700 hover:text-emerald-700"
+                          >
+                            <Globe className="h-3 w-3" aria-hidden="true" />
+                            Live
+                            <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                          </a>
+                        )}
+                        {assigns.map((a) => (
+                          <span
+                            key={a.id}
+                            className="glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium text-indigo-800"
+                          >
+                            <UserCheck className="h-3 w-3" aria-hidden="true" />
+                            {a.evaluatorName} ({a.status})
+                          </span>
+                        ))}
+                      </div>
+
+                      {row.QA_Issues && (
+                        <p className="mt-2 rounded-xl bg-amber-500/12 px-2.5 py-1 font-mono text-[11px] text-amber-900">
+                          {row.QA_Issues}
+                        </p>
+                      )}
                     </div>
-                    <StatusBadge status={row.Evaluation_Status} />
+
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/50 pt-3.5">
+                      <div className="flex items-center gap-3 font-mono text-xs text-slate-700">
+                        <span>
+                          Score:{" "}
+                          <strong className="text-slate-950">
+                            {row.Faculty_Adjusted_Score !== ""
+                              ? `${row.Faculty_Adjusted_Score} (Adj)`
+                              : row.Total_Score !== ""
+                                ? `${row.Total_Score}/100`
+                                : "—"}
+                          </strong>
+                        </span>
+                        <span>
+                          CLEAR:{" "}
+                          <strong>
+                            {row.Combined_CLEAR !== "" ? `${row.Combined_CLEAR}/50` : "—"}
+                          </strong>
+                        </span>
+                      </div>
+
+                      <div className="flex gap-2">
+                        {(row.Evaluation_Status === "Incomplete" ||
+                          row.Evaluation_Status === "Review Required") && (
+                          <button
+                            type="button"
+                            disabled={running}
+                            onClick={async () => {
+                              await fetch("/api/submissions", {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ teamId: row.Team_ID }),
+                              });
+                              await onRefresh();
+                            }}
+                            className="glass-pill cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-white/65 disabled:opacity-50"
+                          >
+                            Re-queue
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={running}
+                          onClick={() => void onRunBatch(row.Team_ID)}
+                          className="cursor-pointer rounded-full bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                        >
+                          Verify
+                        </button>
+                        {row.PDF_Report_URL && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenReport(row.Team_ID)}
+                            className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-white/65"
+                          >
+                            <FileText className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
+                            Report
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
-
-                  <p className="mt-3 line-clamp-2 text-xs text-slate-600">
-                    {row.Problem_Statement || "Missing problem statement"}
-                  </p>
-
-                  <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-                    {row.GitHub_URL && (
-                      <a
-                        href={row.GitHub_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-slate-700 hover:text-indigo-700"
-                      >
-                        <GitBranch className="h-3 w-3" aria-hidden="true" />
-                        Repo
-                        <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
-                      </a>
-                    )}
-                    {row.Live_Website_URL && (
-                      <a
-                        href={row.Live_Website_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-slate-700 hover:text-emerald-700"
-                      >
-                        <Globe className="h-3 w-3" aria-hidden="true" />
-                        Live
-                        <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
-                      </a>
-                    )}
-                  </div>
-
-                  {row.QA_Issues && (
-                    <p className="mt-2 rounded-xl bg-amber-500/12 px-2.5 py-1 font-mono text-[11px] text-amber-900">
-                      {row.QA_Issues}
-                    </p>
-                  )}
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/50 pt-3.5">
-                  <div className="flex items-center gap-3 font-mono text-xs text-slate-700">
-                    <span>
-                      Score:{" "}
-                      <strong className="text-slate-950">
-                        {row.Faculty_Adjusted_Score !== ""
-                          ? `${row.Faculty_Adjusted_Score} (Adj)`
-                          : row.Total_Score !== ""
-                            ? `${row.Total_Score}/100`
-                            : "—"}
-                      </strong>
-                    </span>
-                    <span>
-                      CLEAR:{" "}
-                      <strong>
-                        {row.Combined_CLEAR !== "" ? `${row.Combined_CLEAR}/50` : "—"}
-                      </strong>
-                    </span>
-                  </div>
-
-                  <div className="flex gap-2">
-                    {(row.Evaluation_Status === "Incomplete" ||
-                      row.Evaluation_Status === "Review Required") && (
-                      <button
-                        type="button"
-                        disabled={running}
-                        onClick={async () => {
-                          await fetch("/api/submissions", {
-                            method: "PATCH",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ teamId: row.Team_ID }),
-                          });
-                          await onRefresh();
-                        }}
-                        className="glass-pill cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-white/65 disabled:opacity-50"
-                      >
-                        Re-queue
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={running}
-                      onClick={() => void onRunBatch(row.Team_ID)}
-                      className="cursor-pointer rounded-full bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-                    >
-                      Evaluate
-                    </button>
-                    {row.PDF_Report_URL && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenReport(row.Team_ID)}
-                        className="glass-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-white/65"
-                      >
-                        <FileText className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
-                        Report
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
-      {/* VIEW 3: FACULTY REVIEW */}
       {view === "facultyReview" && (
         <section className="glass-widget space-y-5 rounded-[32px] p-6 sm:p-8">
           <div>
@@ -495,13 +527,13 @@ export function AdminConsole({
               Faculty Review Queue ({database.facultyReview.length})
             </h2>
             <p className="mt-0.5 text-xs text-slate-600">
-              Approving here syncs adjusted scores straight to Submissions and Leaderboard.
+              Admin final score overrides sync directly to Submissions and Leaderboard.
             </p>
           </div>
 
           {database.facultyReview.length === 0 ? (
             <div className="glass-subwidget rounded-2xl p-10 text-center text-sm text-slate-500">
-              No submissions currently awaiting faculty review.
+              No submissions currently in the Faculty Review queue.
             </div>
           ) : (
             <div className="space-y-4">
@@ -592,7 +624,7 @@ export function AdminConsole({
                               },
                             }))
                           }
-                          placeholder="Verified live demo..."
+                          placeholder="Verified manually..."
                           className="glass-input mt-1 w-full rounded-2xl px-3 py-2 text-xs text-slate-900"
                         />
                       </div>
@@ -621,7 +653,6 @@ export function AdminConsole({
         </section>
       )}
 
-      {/* VIEW 4: LEADERBOARD & ANALYTICS */}
       {view === "leaderboard" && (
         <div className="space-y-6">
           <section className="glass-widget space-y-5 rounded-[32px] p-6 sm:p-8">
@@ -632,7 +663,7 @@ export function AdminConsole({
                   Live Hackathon Leaderboard
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  Ranked by Final Score (Faculty Adjusted overrides AI score), then Prompt Engineering & CLEAR.
+                  Ranked by Final Score (Teacher/Faculty Adjusted overrides AI score), then Prompt & CLEAR.
                 </p>
               </div>
               <button
@@ -706,10 +737,7 @@ export function AdminConsole({
                   ["Avg Frontend / Backend", `${latestAnalytics.Avg_Frontend_Score} / ${latestAnalytics.Avg_Backend_Score}`],
                   ["Avg Combined CLEAR", `${latestAnalytics.Avg_Combined_CLEAR}/50`],
                 ].map(([label, val]) => (
-                  <div
-                    key={String(label)}
-                    className="glass-subwidget rounded-2xl p-4"
-                  >
+                  <div key={String(label)} className="glass-subwidget rounded-2xl p-4">
                     <p className="text-xs text-slate-500">{label}</p>
                     <p className="mt-1 font-display text-xl font-bold text-slate-900">
                       {val}
@@ -721,7 +749,6 @@ export function AdminConsole({
         </div>
       )}
 
-      {/* VIEW 5: AI & CLEAR DETAILS */}
       {view === "aiDetails" && (
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="glass-widget space-y-4 rounded-[28px] p-6">
@@ -729,29 +756,35 @@ export function AdminConsole({
               <ClipboardCheck className="h-4 w-4 text-indigo-600" aria-hidden="true" />
               AI Evaluations ({database.aiEvaluations.length})
             </h2>
-            {database.aiEvaluations.map((ev) => (
-              <details
-                key={ev.Team_ID}
-                className="glass-subwidget rounded-2xl p-4"
-              >
-                <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-900">
-                  <span className="font-mono">
-                    {ev.Team_ID} · {ev.Total_Score}/100
-                  </span>
-                  <span className="font-mono text-slate-500">
-                    FE:{ev.Frontend_Score} · BE:{ev.Backend_Score} · Conf:{ev.Confidence}
-                  </span>
-                </summary>
-                <pre className="mt-3 max-h-60 overflow-auto rounded-2xl bg-white/80 p-3 font-mono text-[11px] text-slate-700">
-                  {JSON.stringify(
-                    parseJsonObject(ev.Full_Evaluation_JSON) ??
-                      ev.Full_Evaluation_JSON,
-                    null,
-                    2
-                  )}
-                </pre>
-              </details>
-            ))}
+            {database.aiEvaluations.length === 0 ? (
+              <p className="glass-subwidget rounded-2xl p-6 text-center text-xs text-slate-500">
+                No Gemini AI evaluations recorded yet.
+              </p>
+            ) : (
+              database.aiEvaluations.map((ev) => (
+                <details
+                  key={ev.Team_ID}
+                  className="glass-subwidget rounded-2xl p-4"
+                >
+                  <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-900">
+                    <span className="font-mono">
+                      {ev.Team_ID} · {ev.Total_Score}/100
+                    </span>
+                    <span className="font-mono text-slate-500">
+                      FE:{ev.Frontend_Score} · BE:{ev.Backend_Score} · Conf:{ev.Confidence}
+                    </span>
+                  </summary>
+                  <pre className="mt-3 max-h-60 overflow-auto rounded-2xl bg-white/80 p-3 font-mono text-[11px] text-slate-700">
+                    {JSON.stringify(
+                      parseJsonObject(ev.Full_Evaluation_JSON) ??
+                        ev.Full_Evaluation_JSON,
+                      null,
+                      2
+                    )}
+                  </pre>
+                </details>
+              ))
+            )}
           </section>
 
           <section className="glass-widget space-y-4 rounded-[28px] p-6">
@@ -759,43 +792,49 @@ export function AdminConsole({
               <Layers className="h-4 w-4 text-emerald-600" aria-hidden="true" />
               CLEAR Analysis ({database.clearAnalysis.length})
             </h2>
-            {database.clearAnalysis.map((cl) => {
-              const fe = parseJsonObject<ClearBreakdown>(cl.Frontend_CLEAR_JSON);
-              const be = parseJsonObject<ClearBreakdown>(cl.Backend_CLEAR_JSON);
-              return (
-                <div
-                  key={cl.Team_ID}
-                  className="glass-subwidget rounded-2xl p-4 text-xs"
-                >
-                  <p className="font-mono font-bold text-slate-900">
-                    {cl.Team_ID} · Combined CLEAR {cl.Combined_CLEAR}/50
-                  </p>
-                  <p className="mt-1 text-slate-600">{cl.Overall_Assessment}</p>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    {fe && (
-                      <div className="rounded-2xl bg-white/75 p-3">
-                        <p className="font-semibold text-indigo-800">
-                          FE {fe.total}/25
-                        </p>
-                        <p className="mt-1 font-mono text-[11px] text-slate-600">
-                          C:{fe.C.score} L:{fe.L.score} E:{fe.E.score} A:{fe.A.score} R:{fe.R.score}
-                        </p>
-                      </div>
-                    )}
-                    {be && (
-                      <div className="rounded-2xl bg-white/75 p-3">
-                        <p className="font-semibold text-emerald-800">
-                          BE {be.total}/25
-                        </p>
-                        <p className="mt-1 font-mono text-[11px] text-slate-600">
-                          C:{be.C.score} L:{be.L.score} E:{be.E.score} A:{be.A.score} R:{be.R.score}
-                        </p>
-                      </div>
-                    )}
+            {database.clearAnalysis.length === 0 ? (
+              <p className="glass-subwidget rounded-2xl p-6 text-center text-xs text-slate-500">
+                No CLEAR prompt analyses recorded yet.
+              </p>
+            ) : (
+              database.clearAnalysis.map((cl) => {
+                const fe = parseJsonObject<ClearBreakdown>(cl.Frontend_CLEAR_JSON);
+                const be = parseJsonObject<ClearBreakdown>(cl.Backend_CLEAR_JSON);
+                return (
+                  <div
+                    key={cl.Team_ID}
+                    className="glass-subwidget rounded-2xl p-4 text-xs"
+                  >
+                    <p className="font-mono font-bold text-slate-900">
+                      {cl.Team_ID} · Combined CLEAR {cl.Combined_CLEAR}/50
+                    </p>
+                    <p className="mt-1 text-slate-600">{cl.Overall_Assessment}</p>
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                      {fe && (
+                        <div className="rounded-2xl bg-white/75 p-3">
+                          <p className="font-semibold text-indigo-800">
+                            FE {fe.total}/25
+                          </p>
+                          <p className="mt-1 font-mono text-[11px] text-slate-600">
+                            C:{fe.C.score} L:{fe.L.score} E:{fe.E.score} A:{fe.A.score} R:{fe.R.score}
+                          </p>
+                        </div>
+                      )}
+                      {be && (
+                        <div className="rounded-2xl bg-white/75 p-3">
+                          <p className="font-semibold text-emerald-800">
+                            BE {be.total}/25
+                          </p>
+                          <p className="mt-1 font-mono text-[11px] text-slate-600">
+                            C:{be.C.score} L:{be.L.score} E:{be.E.score} A:{be.A.score} R:{be.R.score}
+                          </p>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </section>
         </div>
       )}

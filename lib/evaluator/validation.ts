@@ -1,4 +1,5 @@
 import type { SubmissionInput, SubmissionRow } from "@/lib/types";
+import { isSafeHttpUrlString, isValidTeamId, sanitizeText } from "@/lib/security/validate";
 
 export const MANDATORY_FIELDS: ReadonlyArray<keyof SubmissionInput> = [
   "Team_ID",
@@ -47,49 +48,59 @@ export function filterPendingBatch(
 }
 
 /**
- * Mirrors n8n node "05 - Validate Submission" (9 mandatory fields, screenshot-free)
+ * Mirrors n8n node "05 - Validate Submission" with strict ID and URL checks.
  */
 export function validateSubmission(
   raw: Partial<SubmissionRow>,
   incrementAttempt = true
 ): ValidatedSubmission {
+  const teamId = sanitizeText(raw.Team_ID, 32);
   const missing = MANDATORY_FIELDS.filter(
-    (field) => !String(raw[field] ?? "").trim()
+    (field) => !sanitizeText(raw[field], 8000)
   );
   const issues = missing.map((m) => `Missing mandatory field: ${m}`);
 
-  const gh = String(raw.GitHub_URL ?? "").trim();
-  const live = String(raw.Live_Website_URL ?? "").trim();
+  if (teamId && !isValidTeamId(teamId)) {
+    issues.push(
+      "Invalid Team_ID (must be 2-32 letters, numbers, '-' or '_')"
+    );
+  }
+
+  const gh = sanitizeText(raw.GitHub_URL, 500);
+  const live = sanitizeText(raw.Live_Website_URL, 500);
 
   const ghMatch = gh.match(
-    /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/#?\s]+)/i
+    /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)(?:\/.*)?$/i
   );
   if (gh && !ghMatch) {
     issues.push(
       "Invalid GitHub_URL (must be a full https://github.com/owner/repo link)"
     );
   }
-  if (live && !/^https?:\/\//i.test(live)) {
-    issues.push("Invalid Live_Website_URL (must start with http:// or https://)");
+  if (live && !isSafeHttpUrlString(live)) {
+    issues.push(
+      "Invalid Live_Website_URL (must start with http:// or https://)"
+    );
   }
 
-  const feTokens = estimateTokens(raw.Frontend_Prompt);
-  const beTokens = estimateTokens(raw.Backend_Prompt);
-  const version = String(raw.Submission_Version ?? "1").trim() || "1";
-  const teamId = String(raw.Team_ID ?? "").trim();
+  const fePrompt = sanitizeText(raw.Frontend_Prompt, 12000);
+  const bePrompt = sanitizeText(raw.Backend_Prompt, 12000);
+  const feTokens = estimateTokens(fePrompt);
+  const beTokens = estimateTokens(bePrompt);
+  const version = sanitizeText(raw.Submission_Version ?? "1", 12) || "1";
   const submissionId =
-    String(raw.Submission_ID ?? "").trim() || `${teamId}_v${version}`;
+    sanitizeText(raw.Submission_ID, 48) || `${teamId}_v${version}`;
 
   const submission: SubmissionRow = {
     Team_ID: teamId,
-    Team_Name: String(raw.Team_Name ?? "").trim(),
-    Project_Title: String(raw.Project_Title ?? "").trim(),
-    Student_Names: String(raw.Student_Names ?? "").trim(),
-    Problem_Statement: String(raw.Problem_Statement ?? "").trim(),
+    Team_Name: sanitizeText(raw.Team_Name, 160),
+    Project_Title: sanitizeText(raw.Project_Title, 180),
+    Student_Names: sanitizeText(raw.Student_Names, 300),
+    Problem_Statement: sanitizeText(raw.Problem_Statement, 2500),
     GitHub_URL: gh,
     Live_Website_URL: live,
-    Frontend_Prompt: String(raw.Frontend_Prompt ?? "").trim(),
-    Backend_Prompt: String(raw.Backend_Prompt ?? "").trim(),
+    Frontend_Prompt: fePrompt,
+    Backend_Prompt: bePrompt,
     Submission_ID: submissionId,
     Submission_Version: version,
     Evaluation_Status: raw.Evaluation_Status ?? "Pending",
@@ -112,6 +123,11 @@ export function validateSubmission(
     Google_Docs_URL: raw.Google_Docs_URL ?? "",
     PDF_Report_URL: raw.PDF_Report_URL ?? "",
     Faculty_Adjusted_Score: raw.Faculty_Adjusted_Score ?? "",
+    AI_Engine_Used: raw.AI_Engine_Used ?? "",
+    Teacher_Avg_Score: raw.Teacher_Avg_Score ?? "",
+    Assigned_Evaluator_IDs: raw.Assigned_Evaluator_IDs ?? [],
+    Repo_Evidence_JSON: raw.Repo_Evidence_JSON ?? "",
+    Website_Evidence_JSON: raw.Website_Evidence_JSON ?? "",
   };
 
   return {

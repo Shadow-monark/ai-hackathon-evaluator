@@ -1,8 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, Download, KeyRound, Settings2, ShieldCheck, X } from "lucide-react";
-import type { PublicConfigStatus } from "@/lib/types";
+import {
+  Activity,
+  CheckCircle2,
+  Download,
+  KeyRound,
+  Loader2,
+  Settings2,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import type { ConnectionCheckItem, PublicConfigStatus } from "@/lib/types";
 
 interface WorkflowConfigModalProps {
   open: boolean;
@@ -25,8 +34,8 @@ const FIXED_ITEMS = [
     fix: "Escaped dynamic HTML fields safely and exposed html alongside reportText.",
   },
   {
-    issue: "Faculty Review & 14c resilience",
-    fix: "Enabled continueRegularOutput on 14c and synced Faculty overrides to Leaderboard.",
+    issue: "Security & RBAC hardening",
+    fix: "Enforced Admin, Evaluator, and Team Passcode sessions plus SSRF/CSRF/rate-limit protection.",
   },
 ];
 
@@ -37,11 +46,17 @@ export function WorkflowConfigModal({
   onSaved,
 }: WorkflowConfigModalProps) {
   const [geminiApiKey, setGeminiApiKey] = useState("");
-  const [geminiModel, setGeminiModel] = useState(config.geminiModel || "gemini-2.5-flash");
+  const [geminiModel, setGeminiModel] = useState(
+    config.geminiModel || "gemini-2.5-flash"
+  );
   const [githubToken, setGithubToken] = useState("");
   const [browserlessToken, setBrowserlessToken] = useState("");
   const [n8nWebhookUrl, setN8nWebhookUrl] = useState(config.n8nWebhookUrl || "");
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResults, setTestResults] = useState<ConnectionCheckItem[] | null>(
+    null
+  );
   const [savedMsg, setSavedMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -78,11 +93,32 @@ export function WorkflowConfigModal({
       setGeminiApiKey("");
       setGithubToken("");
       setBrowserlessToken("");
-      setSavedMsg("Settings saved locally in data/config.json.");
+      setSavedMsg("Settings saved securely in server storage (data/config.json).");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Save failed");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleTestConnections() {
+    setTesting(true);
+    setErrorMsg("");
+    try {
+      const res = await fetch("/api/config/test", { method: "POST" });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        checks?: ConnectionCheckItem[];
+        error?: string;
+      };
+      if (!res.ok || !data.checks) {
+        throw new Error(data.error || "Connection test failed");
+      }
+      setTestResults(data.checks);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Connection test error");
+    } finally {
+      setTesting(false);
     }
   }
 
@@ -100,11 +136,14 @@ export function WorkflowConfigModal({
               <Settings2 className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <h2 id="wf-config-title" className="text-base font-semibold text-slate-900">
-                n8n Workflows & API Connections
+              <h2
+                id="wf-config-title"
+                className="text-base font-semibold text-slate-900"
+              >
+                n8n Workflows & Live API Connections
               </h2>
               <p className="text-xs text-slate-600">
-                Export fixed n8n JSONs or connect optional Gemini, GitHub & Browserless keys.
+                Test live external endpoints or connect Gemini, GitHub, Browserless & n8n.
               </p>
             </div>
           </div>
@@ -112,24 +151,78 @@ export function WorkflowConfigModal({
             type="button"
             onClick={onClose}
             aria-label="Close workflow settings modal"
-            className="cursor-pointer rounded-full bg-white/70 p-2 text-slate-600 transition hover:bg-white hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            className="cursor-pointer rounded-full bg-white/70 p-2 text-slate-600 transition hover:bg-white hover:text-slate-950"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         <div className="flex-1 space-y-6 overflow-y-auto p-6">
-          <section aria-labelledby="audit-heading" className="space-y-3">
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Activity className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+                Live Connection Diagnostics
+              </h3>
+              <button
+                type="button"
+                disabled={testing}
+                onClick={() => void handleTestConnections()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-60"
+              >
+                {testing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Test All Connections
+              </button>
+            </div>
+
+            {testResults && (
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {testResults.map((item) => (
+                  <div
+                    key={item.service}
+                    className="glass-subwidget rounded-2xl p-3.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono font-bold uppercase text-slate-900">
+                        {item.service}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                          item.ok
+                            ? "bg-emerald-500/15 text-emerald-800"
+                            : item.configured
+                              ? "bg-rose-500/15 text-rose-800"
+                              : "bg-slate-500/15 text-slate-700"
+                        }`}
+                      >
+                        {item.status}
+                        {item.latencyMs > 0 ? ` · ${item.latencyMs}ms` : ""}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-600">
+                      {item.detail}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section aria-labelledby="audit-heading" className="space-y-3 border-t border-white/60 pt-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 id="audit-heading" className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                Audited & Fixed in n8n JSON
+                Audited & Hardened Blueprints
               </h3>
               <div className="flex flex-wrap gap-2">
                 <a
                   href="/api/workflow-json?file=fixed"
                   download
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-emerald-500"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   Fixed Evaluator JSON
@@ -137,7 +230,7 @@ export function WorkflowConfigModal({
                 <a
                   href="/api/workflow-json?file=webhook"
                   download
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-3.5 py-1.5 text-xs font-medium text-slate-800 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-3.5 py-1.5 text-xs font-medium text-slate-800 transition hover:bg-white"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   Webhook Ingest JSON
@@ -147,10 +240,7 @@ export function WorkflowConfigModal({
 
             <div className="grid gap-3 sm:grid-cols-2">
               {FIXED_ITEMS.map((item) => (
-                <div
-                  key={item.issue}
-                  className="glass-subwidget rounded-2xl p-3.5"
-                >
+                <div key={item.issue} className="glass-subwidget rounded-2xl p-3.5">
                   <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
                     {item.issue}
@@ -166,7 +256,7 @@ export function WorkflowConfigModal({
           <form onSubmit={handleSave} className="space-y-4 border-t border-white/60 pt-5">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <KeyRound className="h-4 w-4 text-indigo-600" aria-hidden="true" />
-              Optional Live API Keys
+              API Credentials (Server-Side Only)
             </h3>
 
             {savedMsg && (
@@ -191,7 +281,7 @@ export function WorkflowConfigModal({
                   value={geminiApiKey}
                   onChange={(e) => setGeminiApiKey(e.target.value)}
                   placeholder="Leave blank to keep current"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
                 />
               </div>
 
@@ -205,7 +295,7 @@ export function WorkflowConfigModal({
                   value={geminiModel}
                   onChange={(e) => setGeminiModel(e.target.value)}
                   placeholder="gemini-2.5-flash"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
                 />
               </div>
 
@@ -219,7 +309,7 @@ export function WorkflowConfigModal({
                   value={githubToken}
                   onChange={(e) => setGithubToken(e.target.value)}
                   placeholder="ghp_..."
-                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
                 />
               </div>
 
@@ -233,7 +323,7 @@ export function WorkflowConfigModal({
                   value={browserlessToken}
                   onChange={(e) => setBrowserlessToken(e.target.value)}
                   placeholder="Optional Browserless token"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
                 />
               </div>
 
@@ -247,7 +337,7 @@ export function WorkflowConfigModal({
                   value={n8nWebhookUrl}
                   onChange={(e) => setN8nWebhookUrl(e.target.value)}
                   placeholder="http://localhost:5678/webhook/hackathon-submit"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
                 />
               </div>
             </div>
@@ -256,14 +346,14 @@ export function WorkflowConfigModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="cursor-pointer rounded-full border border-white/80 bg-white/70 px-5 py-2 text-xs font-medium text-slate-700 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                className="cursor-pointer rounded-full border border-white/80 bg-white/70 px-5 py-2 text-xs font-medium text-slate-700 transition hover:bg-white"
               >
                 Close
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="cursor-pointer rounded-full bg-indigo-600 px-5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                className="cursor-pointer rounded-full bg-indigo-600 px-5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-60"
               >
                 {saving ? "Saving..." : "Save Configuration"}
               </button>

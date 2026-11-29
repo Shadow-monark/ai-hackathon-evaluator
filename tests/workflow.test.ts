@@ -6,8 +6,9 @@ import {
   validateSubmission,
 } from "@/lib/evaluator/validation";
 import { computeDeterministicScores } from "@/lib/evaluator/evidence";
-import { computeQaAndTotals } from "@/lib/evaluator/ai-scoring";
+import { computeQaAndTotals, runEvaluators } from "@/lib/evaluator/ai-scoring";
 import { computeAnalyticsAndLeaderboard } from "@/lib/evaluator/analytics";
+import { createEmptyDatabase, toPublicLeaderboard } from "@/lib/storage";
 import type {
   BackendEvalResult,
   ClearAnalysisResult,
@@ -35,7 +36,7 @@ function makeSubmission(overrides: Partial<SubmissionRow> = {}): SubmissionRow {
     Processing_Attempts: 0,
     QA_Status: "",
     QA_Issues: "",
-    Last_Updated: "2026-11-28T00:00:00.000Z",
+    Last_Updated: "2026-11-29T00:00:00.000Z",
     Deployment_Score: "",
     Frontend_Score: "",
     Backend_Score: "",
@@ -58,7 +59,8 @@ function makeRepoEvidence(overrides: Partial<RepoEvidence> = {}): RepoEvidence {
   return {
     repository_access: "accessible",
     default_branch: "main",
-    readme_summary: "Full stack AI hackathon submission with API routes and frontend components.",
+    readme_summary:
+      "Full stack AI hackathon submission with API routes and frontend components.",
     files_inspected: ["app/page.tsx", "app/api/health/route.ts", "README.md"],
     frontend_evidence: ["app/page.tsx", "components/Dashboard.tsx"],
     backend_evidence: ["app/api/health/route.ts", "lib/schema.ts"],
@@ -69,7 +71,38 @@ function makeRepoEvidence(overrides: Partial<RepoEvidence> = {}): RepoEvidence {
   };
 }
 
-describe("n8n workflow parity: validation & batching", () => {
+describe("validation, batching & zero fake data guarantees", () => {
+  it("initializes an empty zero-fake-data database", () => {
+    const db = createEmptyDatabase();
+    expect(db.submissions).toEqual([]);
+    expect(db.assignments).toEqual([]);
+    expect(db.teacherEvaluations).toEqual([]);
+    expect(db.leaderboard).toEqual([]);
+    expect(toPublicLeaderboard(db)).toEqual([]);
+  });
+
+  it("never fabricates Gemini AI scores when apiKey is missing", async () => {
+    const out = await runEvaluators({
+      submission: makeSubmission(),
+      repoEvidence: makeRepoEvidence(),
+      websiteEvidence: {
+        submitted_url: "https://example.com",
+        http_status: 200,
+        load_status: "loaded",
+        page_title: "Example",
+        visible_text_excerpt: "Valid live content",
+        button_count: 1,
+        form_count: 1,
+        navigation_items: ["Home"],
+        console_errors: [],
+        limitations: [],
+      },
+      geminiApiKey: "",
+    });
+    expect(out.status).toBe("not-configured");
+    expect(out.engineMode).toBe("teacher-and-deterministic");
+  });
+
   it("filters only pending statuses and caps batch at 5", () => {
     const rows = [
       makeSubmission({ Team_ID: "T1", Evaluation_Status: "" }),
@@ -107,7 +140,7 @@ describe("n8n workflow parity: validation & batching", () => {
   });
 });
 
-describe("n8n workflow parity: deterministic scores, QA, and analytics", () => {
+describe("deterministic scores, QA, and analytics", () => {
   it("computes deployment /20 and screenshot-free evidence /15 accurately", () => {
     const scores = computeDeterministicScores(makeRepoEvidence(), true, {
       submitted_url: "https://example.com",
@@ -218,7 +251,7 @@ describe("n8n workflow parity: deterministic scores, QA, and analytics", () => {
 });
 
 describe("fixed n8n workflow JSON integrity", () => {
-  it("removes screenshot nodes, includes Problem_Statement in schemas, and has valid Code node syntax", () => {
+  it("removes screenshot nodes, uses valid gemini model, and passes Code node syntax", () => {
     const fixedPath = path.join(
       process.cwd(),
       "workflow",
@@ -241,6 +274,7 @@ describe("fixed n8n workflow JSON integrity", () => {
     expect(fixed.nodes.some((n) => /13a|13b|Screenshot/i.test(n.name))).toBe(false);
     expect(fixedText).not.toContain("Frontend_Screenshot_Links");
     expect(fixedText).not.toContain("Backend_Screenshot_Links");
+    expect(fixedText).not.toContain("gemini-3.8-flash");
 
     for (const target of [
       "07b - Mark Processing",

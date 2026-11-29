@@ -2,32 +2,65 @@
 
 import { useCallback, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Compass, GraduationCap, Send, ShieldCheck } from "lucide-react";
-import type { MasterDatabase, PublicConfigStatus } from "@/lib/types";
-import { StudentPortal } from "@/components/StudentPortal";
+import {
+  ArrowRight,
+  ClipboardCheck,
+  Compass,
+  GraduationCap,
+  Send,
+  ShieldCheck,
+} from "lucide-react";
+import type { PublicLeaderboardEntry, SubmissionRow } from "@/lib/types";
+import { StudentPortal, type UnlockedTeamData } from "@/components/StudentPortal";
 import { ReportModal } from "@/components/ReportModal";
 
 export function StudentShell({
-  initialDatabase,
-  initialConfig,
+  initialLeaderboard,
+  submittedCount,
+  hasGeminiKey,
+  initialUnlockedTeam,
 }: {
-  initialDatabase: MasterDatabase;
-  initialConfig: PublicConfigStatus;
+  initialLeaderboard: PublicLeaderboardEntry[];
+  submittedCount: number;
+  hasGeminiKey: boolean;
+  initialUnlockedTeam: UnlockedTeamData | null;
 }) {
   const [mode, setMode] = useState<"submit" | "track">("submit");
-  const [database, setDatabase] = useState<MasterDatabase>(initialDatabase);
+  const [leaderboard, setLeaderboard] =
+    useState<PublicLeaderboardEntry[]>(initialLeaderboard);
+  const [totalCount, setTotalCount] = useState<number>(submittedCount);
+  const [unlockedTeam, setUnlockedTeam] = useState<UnlockedTeamData | null>(
+    initialUnlockedTeam
+  );
   const [reportTeamId, setReportTeamId] = useState<string | null>(null);
 
-  const reloadDatabase = useCallback(async () => {
-    const res = await fetch("/api/database", { cache: "no-store" });
+  const refreshPublicStandings = useCallback(async () => {
+    const res = await fetch("/api/submissions", { cache: "no-store" });
     const data = (await res.json()) as {
       ok?: boolean;
-      database?: MasterDatabase;
+      leaderboard?: PublicLeaderboardEntry[];
+      submittedCount?: number;
     };
-    if (res.ok && data.database) {
-      setDatabase(data.database);
+    if (res.ok && data.leaderboard) {
+      setLeaderboard(data.leaderboard);
+      if (typeof data.submittedCount === "number") {
+        setTotalCount(data.submittedCount);
+      }
     }
   }, []);
+
+  const handleSubmittedSuccess = useCallback(
+    async (submission: SubmissionRow) => {
+      setUnlockedTeam({
+        submission,
+        assignedTeachers: [],
+        teacherFeedback: [],
+        hasReport: false,
+      });
+      await refreshPublicStandings();
+    },
+    [refreshPublicStandings]
+  );
 
   return (
     <div className="min-h-screen px-4 py-6 sm:px-6">
@@ -74,13 +107,20 @@ export function StudentShell({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="glass-pill hidden rounded-full px-3 py-1 font-mono text-[11px] text-slate-700 md:inline-flex">
-              {initialConfig.hasGeminiKey ? "Live Gemini" : "Built-in Rubric"}
+              {hasGeminiKey ? "Live Gemini + Faculty" : "Verified + Faculty"}
             </span>
             <Link
+              href="/evaluator"
+              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+              Evaluator Desk
+            </Link>
+            <Link
               href="/admin"
-              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
               <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
               Admin Studio
@@ -93,9 +133,12 @@ export function StudentShell({
       <main className="mx-auto max-w-5xl pb-12">
         <StudentPortal
           mode={mode}
-          submissions={database.submissions}
+          leaderboard={leaderboard}
+          submittedCount={totalCount}
+          unlockedTeam={unlockedTeam}
+          onTeamUnlocked={setUnlockedTeam}
           onSwitchMode={setMode}
-          onSubmitted={reloadDatabase}
+          onSubmitted={handleSubmittedSuccess}
           onOpenReport={(teamId) => setReportTeamId(teamId)}
         />
       </main>

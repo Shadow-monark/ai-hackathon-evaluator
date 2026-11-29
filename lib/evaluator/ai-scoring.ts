@@ -1,14 +1,13 @@
 import type {
   BackendEvalResult,
-  BackendStatus,
   ClearAnalysisResult,
   ClearBreakdown,
   ClearMetric,
-  CriterionScore,
   FrontendEvalResult,
   QaStatus,
   RepoEvidence,
   SubmissionRow,
+  TeacherEvaluation,
   WebsiteEvidence,
 } from "@/lib/types";
 
@@ -29,6 +28,23 @@ export interface QaCheckOutput {
   Backend_CLEAR_JSON: string;
   full_evaluation_payload: string;
 }
+
+export type EvaluatorRunOutcome =
+  | {
+      status: "ok";
+      engineMode: "live-gemini";
+      frontend: FrontendEvalResult;
+      backend: BackendEvalResult;
+      clear: ClearAnalysisResult;
+      notes: string[];
+    }
+  | {
+      status: "not-configured" | "error";
+      engineMode: "teacher-and-deterministic" | "live-gemini";
+      clear: ClearAnalysisResult;
+      errorDetail?: string;
+      notes: string[];
+    };
 
 function escapeHtml(value: unknown): string {
   return String(value ?? "")
@@ -68,7 +84,16 @@ function parseJsonLoose(raw: string): Record<string, unknown> {
   }
 }
 
-async function callGemini(params: {
+export function classifyScore(score: number): string {
+  if (score >= 90) return "Excellent";
+  if (score >= 80) return "Very Good";
+  if (score >= 70) return "Good";
+  if (score >= 60) return "Satisfactory";
+  if (score >= 50) return "Needs Improvement";
+  return "Poor";
+}
+
+export async function callGemini(params: {
   apiKey: string;
   model: string;
   prompt: string;
@@ -81,10 +106,8 @@ async function callGemini(params: {
     : `models/${params.model}`;
   const url = `https://generativelanguage.googleapis.com/v1beta/${modelPath}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
 
-  const parts: Array<Record<string, unknown>> = [{ text: params.prompt }];
-
   const body: Record<string, unknown> = {
-    contents: [{ role: "user", parts }],
+    contents: [{ role: "user", parts: [{ text: params.prompt }] }],
     generationConfig: {
       temperature: 0,
       maxOutputTokens: params.maxOutputTokens ?? 4096,
@@ -143,7 +166,7 @@ function scorePromptMetric(
   return clamp(score, 0, maxScore);
 }
 
-function buildHeuristicClearBreakdown(
+export function buildDeterministicClearBreakdown(
   prompt: string,
   kind: "frontend" | "backend"
 ): ClearBreakdown {
@@ -236,30 +259,62 @@ function buildHeuristicClearBreakdown(
   };
 }
 
+export function buildDeterministicClearAnalysis(
+  fePrompt: string,
+  bePrompt: string
+): ClearAnalysisResult {
+  const frontend_clear = buildDeterministicClearBreakdown(fePrompt, "frontend");
+  const backend_clear = buildDeterministicClearBreakdown(bePrompt, "backend");
+  const combined_clear = frontend_clear.total + backend_clear.total;
+  return {
+    frontend_clear,
+    backend_clear,
+    combined_clear,
+    max_combined_clear: 50,
+    overall_assessment:
+      combined_clear >= 38
+        ? "Deterministic CLEAR Pre-Check: Strong prompt clarity and constraints."
+        : combined_clear >= 26
+          ? "Deterministic CLEAR Pre-Check: Solid prompt structure; refine error and verification specs."
+          : "Deterministic CLEAR Pre-Check: High-level prompts; add explicit schemas and constraints.",
+  };
+}
+
+/**
+ * Runs genuine Gemini AI evaluation when `geminiApiKey` is configured.
+ * Never fabricates fake AI scores when Gemini is unconfigured or errors out.
+ */
 export async function runEvaluators(params: {
   submission: SubmissionRow;
   repoEvidence: RepoEvidence;
   websiteEvidence: WebsiteEvidence;
   geminiApiKey?: string;
   geminiModel?: string;
-}): Promise<{
-  frontend: FrontendEvalResult;
-  backend: BackendEvalResult;
-  clear: ClearAnalysisResult;
-  engineMode: "live-gemini" | "built-in-rubric";
-  notes: string[];
-}> {
+}): Promise<EvaluatorRunOutcome> {
   const { submission, repoEvidence, websiteEvidence } = params;
   const apiKey = params.geminiApiKey?.trim() ?? "";
   const model = params.geminiModel?.trim() || "gemini-2.5-flash";
-  const notes: string[] = [];
+  const deterministicClear = buildDeterministicClearAnalysis(
+    submission.Frontend_Prompt,
+    submission.Backend_Prompt
+  );
 
-  if (apiKey) {
-    try {
-      const repoStr = JSON.stringify(repoEvidence);
-      const webStr = JSON.stringify(websiteEvidence);
+  if (!apiKey) {
+    return {
+      status: "not-configured",
+      engineMode: "teacher-and-deterministic",
+      clear: deterministicClear,
+      notes: [
+        "Gemini API key not configured — deterministic GitHub/Deployment verification completed; awaiting assigned Teacher Evaluator scoring.",
+      ],
+    };
+  }
 
-      const fePrompt = `Strict evidence-based frontend evaluator. Score 5 criteria 0-4 each (UI Structure, Visual Design, User Experience, Specificity & Completeness, Prompt-to-Evidence Consistency). Do not reward attractive UI if prompt is vague. Return JSON ONLY: {frontend_score (0-20), criteria:[{name,score,max:4,justification}], strengths:[], weaknesses:[], recommendations:[], evidence:[], limitations:[], confidence (0.0-1.0)}.
+  try {
+    const repoStr = JSON.stringify(repoEvidence);
+    const webStr = JSON.stringify(websiteEvidence);
+
+    const fePrompt = `Strict evidence-based frontend evaluator. Score 5 criteria 0-4 each (UI Structure, Visual Design, User Experience, Specificity & Completeness, Prompt-to-Evidence Consistency). Do not reward attractive UI if prompt is vague. Return JSON ONLY: {frontend_score (0-20), criteria:[{name,score,max:4,justification}], strengths:[], weaknesses:[], recommendations:[], evidence:[], limitations:[], confidence (0.0-1.0)}.
 
 TEAM: ${submission.Team_ID} ${submission.Team_Name}
 FRONTEND PROMPT:
@@ -269,7 +324,7 @@ ${webStr}
 REPO:
 ${repoStr}`;
 
-      const bePrompt = `Strict backend evaluator. Do not assume backend exists from UI alone. Score 5 criteria 0-5 each (Functional Requirements & Business Logic, Data Structure & Persistence, API Specification & Integration, Validation Error Handling & Security, Prompt-to-Implementation Consistency). Return JSON ONLY: {backend_score (0-25), backend_status ('verified'|'partially_verified'|'mock_or_static'|'incomplete'|'unable_to_verify'), criteria:[{name,score,max:5,justification}], strengths:[], weaknesses:[], recommendations:[], evidence:[], limitations:[], confidence (0.0-1.0)}.
+    const bePrompt = `Strict backend evaluator. Do not assume backend exists from UI alone. Score 5 criteria 0-5 each (Functional Requirements & Business Logic, Data Structure & Persistence, API Specification & Integration, Validation Error Handling & Security, Prompt-to-Implementation Consistency). Return JSON ONLY: {backend_score (0-25), backend_status ('verified'|'partially_verified'|'mock_or_static'|'incomplete'|'unable_to_verify'), criteria:[{name,score,max:5,justification}], strengths:[], weaknesses:[], recommendations:[], evidence:[], limitations:[], confidence (0.0-1.0)}.
 
 TEAM: ${submission.Team_ID}
 BACKEND PROMPT:
@@ -279,353 +334,75 @@ ${repoStr}
 WEBSITE:
 ${webStr}`;
 
-      const clearSystem =
-        "Strict CLEAR prompt evaluator. Score original FRONTEND and BACKEND prompts independently on C, L, E, A, R (0-5 each). Do not reward verbosity. Return JSON ONLY: {frontend_clear:{C:{score,justification},L:{score,justification},E:{score,justification},A:{score,justification},R:{score,justification},total,max:25,strongest,weakest,improvements:[]}, backend_clear:{...same...}, combined_clear (0-50), max_combined_clear:50, overall_assessment:''}.";
-      const clearUser = `FRONTEND PROMPT:\n${submission.Frontend_Prompt}\n\nBACKEND PROMPT:\n${submission.Backend_Prompt}`;
+    const clearSystem =
+      "Strict CLEAR prompt evaluator. Score original FRONTEND and BACKEND prompts independently on C, L, E, A, R (0-5 each). Do not reward verbosity. Return JSON ONLY: {frontend_clear:{C:{score,justification},L:{score,justification},E:{score,justification},A:{score,justification},R:{score,justification},total,max:25,strongest,weakest,improvements:[]}, backend_clear:{...same...}, combined_clear (0-50), max_combined_clear:50, overall_assessment:''}.";
+    const clearUser = `FRONTEND PROMPT:\n${submission.Frontend_Prompt}\n\nBACKEND PROMPT:\n${submission.Backend_Prompt}`;
 
-      const [feRaw, beRaw, clearRaw] = await Promise.all([
-        callGemini({
-          apiKey,
-          model,
-          prompt: fePrompt,
-          jsonMode: true,
-          maxOutputTokens: 4096,
-        }),
-        callGemini({
-          apiKey,
-          model,
-          prompt: bePrompt,
-          jsonMode: true,
-          maxOutputTokens: 4096,
-        }),
-        callGemini({
-          apiKey,
-          model,
-          systemInstruction: clearSystem,
-          prompt: clearUser,
-          jsonMode: true,
-          maxOutputTokens: 8192,
-        }),
-      ]);
+    const [feRaw, beRaw, clearRaw] = await Promise.all([
+      callGemini({
+        apiKey,
+        model,
+        prompt: fePrompt,
+        jsonMode: true,
+        maxOutputTokens: 4096,
+      }),
+      callGemini({
+        apiKey,
+        model,
+        prompt: bePrompt,
+        jsonMode: true,
+        maxOutputTokens: 4096,
+      }),
+      callGemini({
+        apiKey,
+        model,
+        systemInstruction: clearSystem,
+        prompt: clearUser,
+        jsonMode: true,
+        maxOutputTokens: 8192,
+      }),
+    ]);
 
-      const feParsed = parseJsonLoose(feRaw) as unknown as FrontendEvalResult;
-      const beParsed = parseJsonLoose(beRaw) as unknown as BackendEvalResult;
-      const clearParsed = parseJsonLoose(clearRaw) as unknown as ClearAnalysisResult;
+    const feParsed = parseJsonLoose(feRaw) as unknown as FrontendEvalResult;
+    const beParsed = parseJsonLoose(beRaw) as unknown as BackendEvalResult;
+    const clearParsed = parseJsonLoose(clearRaw) as unknown as ClearAnalysisResult;
 
-      if (
-        typeof feParsed.frontend_score === "number" &&
-        typeof beParsed.backend_score === "number" &&
-        typeof clearParsed.combined_clear === "number"
-      ) {
-        return {
-          frontend: feParsed,
-          backend: beParsed,
-          clear: clearParsed,
-          engineMode: "live-gemini",
-          notes: [`Evaluated live with Gemini (${model})`],
-        };
-      }
-      notes.push("Live Gemini returned unexpected schema; fell back to built-in rubric engine.");
-    } catch (err) {
-      notes.push(
-        `Live Gemini call failed (${err instanceof Error ? err.message : "error"}); fell back to built-in rubric engine.`
-      );
+    if (
+      typeof feParsed.frontend_score !== "number" ||
+      typeof beParsed.backend_score !== "number" ||
+      typeof clearParsed.combined_clear !== "number"
+    ) {
+      return {
+        status: "error",
+        engineMode: "live-gemini",
+        clear: deterministicClear,
+        errorDetail: "Live Gemini returned incomplete or invalid JSON schema",
+        notes: [
+          "Live Gemini returned unexpected schema — routed to Teacher Review without fabricating AI scores.",
+        ],
+      };
     }
-  } else {
-    notes.push(
-      "Evaluated using built-in deterministic rubric engine (set GEMINI_API_KEY in Settings to switch to Live Gemini AI)."
-    );
+
+    return {
+      status: "ok",
+      engineMode: "live-gemini",
+      frontend: feParsed,
+      backend: beParsed,
+      clear: clearParsed,
+      notes: [`Evaluated live with Gemini (${model})`],
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Gemini request failed";
+    return {
+      status: "error",
+      engineMode: "live-gemini",
+      clear: deterministicClear,
+      errorDetail: msg,
+      notes: [
+        `Live Gemini API failed (${msg}) — routed to Teacher Review without fabricating AI scores.`,
+      ],
+    };
   }
-
-  // Built-in deterministic rubric fallback grounded strictly in GitHub + Website + Prompt evidence
-  const siteLoaded = websiteEvidence.load_status === "loaded";
-  const hasFrontendFiles = repoEvidence.frontend_evidence.length > 0;
-  const hasBackendFiles = repoEvidence.backend_evidence.length > 0;
-  const repoAccessible = repoEvidence.repository_access === "accessible";
-  const fePromptLen = submission.Frontend_Prompt.trim().length;
-  const bePromptLen = submission.Backend_Prompt.trim().length;
-
-  const uiStructure = clamp(
-    (siteLoaded ? 2 : 1) +
-      (websiteEvidence.navigation_items.length > 0 ? 1 : 0) +
-      (hasFrontendFiles ? 1 : 0),
-    0,
-    4
-  );
-  const visualDesign = clamp(
-    (siteLoaded ? 1 : 0) +
-      (siteLoaded && websiteEvidence.visible_text_excerpt.length > 80 ? 1 : 0) +
-      (fePromptLen > 120 ? 1 : 0) +
-      (/(glass|tailwind|theme|layout|responsive|typography)/i.test(submission.Frontend_Prompt) ? 1 : 0),
-    0,
-    4
-  );
-  const uxScore = clamp(
-    (websiteEvidence.button_count > 0 || websiteEvidence.form_count > 0 ? 2 : 1) +
-      (siteLoaded && websiteEvidence.console_errors.length === 0 ? 1 : 0) +
-      (fePromptLen > 60 ? 1 : 0),
-    0,
-    4
-  );
-  const specificity = clamp(
-    (fePromptLen >= 80 ? 2 : 1) +
-      (/(form|table|dashboard|mobile|error|auth|filter)/i.test(submission.Frontend_Prompt) ? 1 : 0) +
-      (websiteEvidence.page_title.trim().length > 0 ? 1 : 0),
-    0,
-    4
-  );
-  const feConsistency = clamp(
-    (repoAccessible && hasFrontendFiles ? 2 : 1) + (siteLoaded ? 1 : 0) + (fePromptLen >= 100 ? 1 : 0),
-    0,
-    4
-  );
-
-  const feCriteria: CriterionScore[] = [
-    {
-      name: "UI Structure",
-      score: uiStructure,
-      max: 4,
-      justification: siteLoaded
-        ? `Live page loaded with ${websiteEvidence.navigation_items.length} nav items and ${repoEvidence.frontend_evidence.length} frontend repo files.`
-        : "Live URL unavailable; scored strictly from repository/prompt evidence.",
-    },
-    {
-      name: "Visual Design",
-      score: visualDesign,
-      max: 4,
-      justification: siteLoaded
-        ? `Live page title '${websiteEvidence.page_title || "Untitled"}' inspected with ${websiteEvidence.visible_text_excerpt.length} chars of content.`
-        : "Live site unavailable for DOM inspection.",
-    },
-    {
-      name: "User Experience",
-      score: uxScore,
-      max: 4,
-      justification: `Detected ${websiteEvidence.button_count} buttons, ${websiteEvidence.form_count} forms, and ${websiteEvidence.console_errors.length} console errors.`,
-    },
-    {
-      name: "Specificity & Completeness",
-      score: specificity,
-      max: 4,
-      justification: `Frontend prompt length is ${fePromptLen} chars.`,
-    },
-    {
-      name: "Prompt-to-Evidence Consistency",
-      score: feConsistency,
-      max: 4,
-      justification: repoAccessible
-        ? `GitHub repository accessible on branch '${repoEvidence.default_branch || "HEAD"}'.`
-        : "GitHub repository inaccessible; consistency partially constrained.",
-    },
-  ];
-  const frontend_score = feCriteria.reduce((acc, c) => acc + c.score, 0);
-  const feConfidence = Number(
-    clamp(
-      0.45 +
-        (siteLoaded ? 0.25 : 0) +
-        (repoAccessible ? 0.25 : 0),
-      0.35,
-      0.92
-    ).toFixed(2)
-  );
-
-  let backend_status: BackendStatus = "unable_to_verify";
-  if (repoAccessible && hasBackendFiles && siteLoaded) {
-    backend_status = "verified";
-  } else if (repoAccessible && (hasBackendFiles || repoEvidence.files_inspected.length > 0)) {
-    backend_status = hasBackendFiles ? "partially_verified" : "mock_or_static";
-  } else if (siteLoaded && bePromptLen > 80) {
-    backend_status = "partially_verified";
-  }
-
-  const funcScore = clamp(
-    (bePromptLen >= 80 ? 2 : 1) +
-      (hasBackendFiles ? 2 : 0) +
-      (/(workflow|score|validation|crud|auth|database)/i.test(submission.Backend_Prompt) ? 1 : 0),
-    0,
-    5
-  );
-  const dataScore = clamp(
-    (hasBackendFiles ? 2 : 1) +
-      (/(schema|table|sheet|postgres|mongo|sqlite|json|model)/i.test(submission.Backend_Prompt) ? 2 : 0) +
-      (repoAccessible ? 1 : 0),
-    0,
-    5
-  );
-  const apiScore = clamp(
-    (/(api|endpoint|rest|post|get|webhook|route)/i.test(submission.Backend_Prompt) ? 2 : 1) +
-      (hasBackendFiles ? 2 : 0) +
-      (siteLoaded ? 1 : 0),
-    0,
-    5
-  );
-  const valSecScore = clamp(
-    (/(valid|error|status|auth|token|rate|sanitize|check)/i.test(submission.Backend_Prompt) ? 2 : 1) +
-      (hasBackendFiles ? 2 : 0) +
-      (repoAccessible ? 1 : 0),
-    0,
-    5
-  );
-  const beConsistency = clamp(
-    (repoAccessible ? 2 : 0) + (hasBackendFiles ? 2 : 1) + (siteLoaded ? 1 : 0),
-    0,
-    5
-  );
-
-  const beCriteria: CriterionScore[] = [
-    {
-      name: "Functional Requirements & Business Logic",
-      score: funcScore,
-      max: 5,
-      justification: `Backend prompt (${bePromptLen} chars) cross-checked against ${repoEvidence.backend_evidence.length} backend files.`,
-    },
-    {
-      name: "Data Structure & Persistence",
-      score: dataScore,
-      max: 5,
-      justification: hasBackendFiles
-        ? "Backend/data files identified in repository file tree."
-        : "Limited backend persistence files detected in inspected repo paths.",
-    },
-    {
-      name: "API Specification & Integration",
-      score: apiScore,
-      max: 5,
-      justification: "Evaluated endpoint definitions and live site response.",
-    },
-    {
-      name: "Validation Error Handling & Security",
-      score: valSecScore,
-      max: 5,
-      justification: "Checked prompt/repo references to validation, auth, and error handling.",
-    },
-    {
-      name: "Prompt-to-Implementation Consistency",
-      score: beConsistency,
-      max: 5,
-      justification: `Repository access: ${repoEvidence.repository_access}.`,
-    },
-  ];
-
-  // Enforce Node 16's rule: mock_or_static or unable_to_verify must not exceed 15
-  let backend_score = beCriteria.reduce((acc, c) => acc + c.score, 0);
-  if (
-    (backend_status === "mock_or_static" ||
-      backend_status === "unable_to_verify") &&
-    backend_score > 15
-  ) {
-    let excess = backend_score - 14;
-    for (const c of beCriteria) {
-      if (excess <= 0) break;
-      const drop = Math.min(c.score, excess);
-      c.score -= drop;
-      excess -= drop;
-    }
-    backend_score = beCriteria.reduce((acc, c) => acc + c.score, 0);
-  }
-
-  const beConfidence = Number(
-    clamp(
-      0.4 +
-        (repoAccessible ? 0.25 : 0) +
-        (hasBackendFiles ? 0.2 : 0) +
-        (siteLoaded ? 0.1 : 0),
-      0.3,
-      0.92
-    ).toFixed(2)
-  );
-
-  const frontend_clear = buildHeuristicClearBreakdown(
-    submission.Frontend_Prompt,
-    "frontend"
-  );
-  const backend_clear = buildHeuristicClearBreakdown(
-    submission.Backend_Prompt,
-    "backend"
-  );
-  const combined_clear = frontend_clear.total + backend_clear.total;
-
-  const frontend: FrontendEvalResult = {
-    frontend_score,
-    criteria: feCriteria,
-    strengths: [
-      siteLoaded
-        ? `Live deployment responded with HTTP ${websiteEvidence.http_status}.`
-        : "Submitted structured frontend prompt for review.",
-      ...(hasFrontendFiles
-        ? [`Detected ${repoEvidence.frontend_evidence.length} frontend source paths.`]
-        : []),
-    ],
-    weaknesses: [
-      ...(!siteLoaded ? ["Live website did not return HTTP 2xx/3xx."] : []),
-      ...(!repoAccessible ? ["GitHub repository could not be verified publicly."] : []),
-    ],
-    recommendations: [
-      "Include concrete user-flow states (loading, empty, error) in frontend prompt.",
-      "Ensure live website URL serves interactive elements with zero console errors.",
-    ],
-    evidence: [
-      `HTTP ${websiteEvidence.http_status} (${websiteEvidence.load_status})`,
-      `GitHub access: ${repoEvidence.repository_access}`,
-    ],
-    limitations: [
-      ...websiteEvidence.limitations,
-      ...repoEvidence.inspection_limitations,
-      ...notes,
-    ],
-    confidence: feConfidence,
-  };
-
-  const backend: BackendEvalResult = {
-    backend_score,
-    backend_status,
-    criteria: beCriteria,
-    strengths: [
-      ...(hasBackendFiles
-        ? [`Backend paths found: ${repoEvidence.backend_evidence.slice(0, 4).join(", ")}`]
-        : ["Backend prompt specifies architecture intent."]),
-    ],
-    weaknesses: [
-      ...(!hasBackendFiles
-        ? ["No explicit backend/API files matched standard directory patterns."]
-        : []),
-      ...(!repoAccessible ? ["Unable to inspect backend files in private/missing repo."] : []),
-    ],
-    recommendations: [
-      "Document API endpoints, validation rules, and persistence schema explicitly.",
-      "Expose health/API endpoints in the repository for higher verification confidence.",
-    ],
-    evidence: [
-      `Backend status: ${backend_status}`,
-      `Backend paths inspected: ${repoEvidence.backend_evidence.length}`,
-    ],
-    limitations: [
-      ...repoEvidence.inspection_limitations,
-      ...notes,
-    ],
-    confidence: beConfidence,
-  };
-
-  const clear: ClearAnalysisResult = {
-    frontend_clear,
-    backend_clear,
-    combined_clear,
-    max_combined_clear: 50,
-    overall_assessment:
-      combined_clear >= 38
-        ? "Strong CLEAR prompt engineering with clear constraints and architecture detail."
-        : combined_clear >= 26
-          ? "Solid prompt structure; tightening edge-case constraints and verification formats will improve reproducibility."
-          : "Prompts are high-level; add explicit schemas, flows, constraints, and acceptance criteria.",
-  };
-
-  return {
-    frontend,
-    backend,
-    clear,
-    engineMode: "built-in-rubric",
-    notes,
-  };
 }
 
 /**
@@ -712,13 +489,7 @@ export function computeQaAndTotals(params: {
     ).toFixed(2)
   );
 
-  let classification = "Poor";
-  if (total_score >= 90) classification = "Excellent";
-  else if (total_score >= 80) classification = "Very Good";
-  else if (total_score >= 70) classification = "Good";
-  else if (total_score >= 60) classification = "Satisfactory";
-  else if (total_score >= 50) classification = "Needs Improvement";
-
+  const classification = classifyScore(total_score);
   const qa_status: QaStatus = issues.length === 0 ? "PASS" : "REVIEW_REQUIRED";
 
   const full_evaluation_payload = JSON.stringify({
@@ -765,8 +536,24 @@ export function computeQaAndTotals(params: {
   };
 }
 
+export function buildHtmlReportEnvelope(params: {
+  teamId: string;
+  teamName: string;
+  projectTitle: string;
+  totalScore: number | string;
+  classification: string;
+  deploymentScore: number | string;
+  frontendScore: number | string;
+  backendScore: number | string;
+  evidenceScore: number | string;
+  promptScore: number | string;
+  reportText: string;
+}): string {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;margin:32px;line-height:1.5;color:#111}h1{color:#0f172a;border-bottom:2px solid #0284c7;padding-bottom:8px}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #cbd5e1;padding:8px}th{background:#f1f5f9}pre{white-space:pre-wrap;font-family:Arial,sans-serif;background:#f8fafc;padding:14px;border:1px solid #e2e8f0}</style></head><body><h1>AI Hackathon Evaluation Report</h1><p><b>Team:</b> ${escapeHtml(params.teamId)} - ${escapeHtml(params.teamName)} | <b>Project:</b> ${escapeHtml(params.projectTitle)}</p><p><b>Final Score:</b> ${escapeHtml(params.totalScore)}/100 (${escapeHtml(params.classification)})</p><table><tr><th>Component</th><th>Score</th></tr><tr><td>Deployment (/20)</td><td>${escapeHtml(params.deploymentScore)}</td></tr><tr><td>Frontend (/20)</td><td>${escapeHtml(params.frontendScore)}</td></tr><tr><td>Backend (/25)</td><td>${escapeHtml(params.backendScore)}</td></tr><tr><td>Evidence (/15)</td><td>${escapeHtml(params.evidenceScore)}</td></tr><tr><td>Prompt Eng (/20)</td><td>${escapeHtml(params.promptScore)}</td></tr></table><pre>${escapeHtml(params.reportText)}</pre></body></html>`;
+}
+
 /**
- * Mirrors n8n nodes "18c - Report Synthesis" & "19 - Build Styled HTML & Text" (with XSS escaping)
+ * Generates an official report after live Gemini evaluation passes QA.
  */
 export async function synthesizeReport(params: {
   submission: SubmissionRow;
@@ -794,7 +581,7 @@ export async function synthesizeReport(params: {
         maxOutputTokens: 8192,
       });
     } catch {
-      // Fallback to structured deterministic report below
+      // Fall through to structured evidence-only text summary
     }
   }
 
@@ -850,35 +637,89 @@ export async function synthesizeReport(params: {
     ].join("\n");
   }
 
-  const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<title>${escapeHtml(reportTitle)}</title>
-<style>
-  body { font-family: Arial, sans-serif; margin: 32px; line-height: 1.55; color: #0f172a; background: #fff; }
-  h1 { color: #0f172a; border-bottom: 2px solid #0284c7; padding-bottom: 8px; }
-  table { width: 100%; border-collapse: collapse; margin: 16px 0; }
-  th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
-  th { background: #f1f5f9; }
-  pre { white-space: pre-wrap; font-family: Arial, sans-serif; background: #f8fafc; padding: 16px; border: 1px solid #e2e8f0; border-radius: 6px; }
-</style>
-</head>
-<body>
-  <h1>AI Hackathon Evaluation Report</h1>
-  <p><b>Team:</b> ${escapeHtml(submission.Team_ID)} - ${escapeHtml(submission.Team_Name)} | <b>Project:</b> ${escapeHtml(submission.Project_Title)}</p>
-  <p><b>Final Score:</b> ${escapeHtml(qa.Total_Score)}/100 (${escapeHtml(qa.Classification)})</p>
-  <table>
-    <tr><th>Component</th><th>Score</th></tr>
-    <tr><td>Deployment (/20)</td><td>${escapeHtml(qa.Deployment_Score)}</td></tr>
-    <tr><td>Frontend (/20)</td><td>${escapeHtml(qa.Frontend_Score)}</td></tr>
-    <tr><td>Backend (/25)</td><td>${escapeHtml(qa.Backend_Score)}</td></tr>
-    <tr><td>Evidence (/15)</td><td>${escapeHtml(qa.Evidence_Score)}</td></tr>
-    <tr><td>Prompt Eng (/20)</td><td>${escapeHtml(qa.Prompt_Engineering_Score)}</td></tr>
-  </table>
-  <pre>${escapeHtml(reportText)}</pre>
-</body>
-</html>`;
+  const html = buildHtmlReportEnvelope({
+    teamId: submission.Team_ID,
+    teamName: submission.Team_Name,
+    projectTitle: submission.Project_Title,
+    totalScore: qa.Total_Score,
+    classification: qa.Classification,
+    deploymentScore: qa.Deployment_Score,
+    frontendScore: qa.Frontend_Score,
+    backendScore: qa.Backend_Score,
+    evidenceScore: qa.Evidence_Score,
+    promptScore: qa.Prompt_Engineering_Score,
+    reportText,
+  });
+
+  return { reportTitle, reportText, html };
+}
+
+/**
+ * Generates an official Teacher Evaluation Report from verified rubric evaluations.
+ */
+export function buildTeacherReport(params: {
+  submission: SubmissionRow;
+  evaluations: TeacherEvaluation[];
+  avgTotal: number;
+  classification: string;
+  avgComponents: {
+    deployment: number;
+    frontend: number;
+    backend: number;
+    evidence: number;
+    prompt: number;
+  };
+}): { reportTitle: string; reportText: string; html: string } {
+  const { submission, evaluations, avgTotal, classification, avgComponents } = params;
+  const ver = String(submission.Submission_Version || "1").trim() || "1";
+  const reportTitle = `AI_Hackathon_Report_${submission.Team_ID}_v${ver}`;
+
+  const evalBlocks = evaluations.map(
+    (ev, idx) =>
+      `Reviewer #${idx + 1}: ${ev.evaluatorName} (${ev.evaluatorId})\n` +
+      `Scores: Deploy ${ev.deploymentScore}/20 | FE ${ev.frontendScore}/20 | BE ${ev.backendScore}/25 | Evid ${ev.evidenceScore}/15 | Prompt ${ev.promptScore}/20 => Total ${ev.totalScore}/100\n` +
+      `Recommendation: ${ev.recommendation}\n` +
+      `Strengths: ${ev.strengths || "None noted"}\n` +
+      `Improvements: ${ev.improvements || "None noted"}\n` +
+      `Comments: ${ev.comments || "None noted"}\n` +
+      `Submitted At: ${ev.submittedAt}`
+  );
+
+  const reportText = [
+    "1. Team Details",
+    `Team: ${submission.Team_ID} - ${submission.Team_Name}`,
+    `Project: ${submission.Project_Title}`,
+    `Students: ${submission.Student_Names}`,
+    `GitHub: ${submission.GitHub_URL}`,
+    `Live Website: ${submission.Live_Website_URL}`,
+    "",
+    "2. Final Approved Teacher Score",
+    `Final Score: ${avgTotal}/100 (${classification}) across ${evaluations.length} evaluator(s)`,
+    "",
+    "3. Averaged Rubric Breakdown",
+    `- Deployment: ${avgComponents.deployment}/20`,
+    `- Frontend UI: ${avgComponents.frontend}/20`,
+    `- Backend Logic: ${avgComponents.backend}/25`,
+    `- Code & Live Evidence: ${avgComponents.evidence}/15`,
+    `- Prompt Quality: ${avgComponents.prompt}/20`,
+    "",
+    "4. Teacher / Evaluator Assessments",
+    evalBlocks.join("\n\n"),
+  ].join("\n");
+
+  const html = buildHtmlReportEnvelope({
+    teamId: submission.Team_ID,
+    teamName: submission.Team_Name,
+    projectTitle: submission.Project_Title,
+    totalScore: avgTotal,
+    classification,
+    deploymentScore: avgComponents.deployment,
+    frontendScore: avgComponents.frontend,
+    backendScore: avgComponents.backend,
+    evidenceScore: avgComponents.evidence,
+    promptScore: avgComponents.prompt,
+    reportText,
+  });
 
   return { reportTitle, reportText, html };
 }

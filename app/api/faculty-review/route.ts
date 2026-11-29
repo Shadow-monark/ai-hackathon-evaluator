@@ -1,7 +1,16 @@
 import { NextResponse } from "next/server";
 import { approveFacultyReview } from "@/lib/evaluator/runner";
+import { requireApiAuth } from "@/lib/security/auth";
+import {
+  clampFiniteScore,
+  isValidTeamId,
+  sanitizeText,
+} from "@/lib/security/validate";
 
 export async function POST(req: Request) {
+  const auth = await requireApiAuth(req, ["admin"]);
+  if (!auth.ok) return auth.response;
+
   let body: {
     teamId?: string;
     facultyAdjustedScore?: number | string;
@@ -17,9 +26,9 @@ export async function POST(req: Request) {
     );
   }
 
-  const teamId = String(body.teamId ?? "").trim();
-  const score = Number(body.facultyAdjustedScore);
-  if (!teamId || !Number.isFinite(score) || score < 0 || score > 100) {
+  const teamId = sanitizeText(body.teamId, 32);
+  const score = clampFiniteScore(body.facultyAdjustedScore, 0, 100);
+  if (!isValidTeamId(teamId) || score === null) {
     return NextResponse.json(
       {
         ok: false,
@@ -33,8 +42,9 @@ export async function POST(req: Request) {
     const database = await approveFacultyReview({
       teamId,
       facultyAdjustedScore: score,
-      reviewer: String(body.reviewer ?? "Faculty Admin"),
-      facultyComments: String(body.facultyComments ?? ""),
+      reviewer: sanitizeText(body.reviewer || auth.session.name || "Faculty Admin", 100),
+      facultyComments: sanitizeText(body.facultyComments ?? "", 1500),
+      actorId: auth.session.sub,
     });
     return NextResponse.json({ ok: true, database });
   } catch (err) {

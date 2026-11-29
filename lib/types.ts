@@ -1,3 +1,5 @@
+export type UserRole = "admin" | "evaluator" | "student";
+
 export type EvaluationStatus =
   | ""
   | "Pending"
@@ -17,6 +19,76 @@ export type BackendStatus =
   | "mock_or_static"
   | "incomplete"
   | "unable_to_verify";
+
+export type AiEngineState = "live-gemini" | "not-configured" | "error" | "";
+
+export interface SessionPayload {
+  sub: string;
+  role: UserRole;
+  name: string;
+  tokenVersion: number;
+  iat: number;
+  exp: number;
+}
+
+export interface EvaluatorAccount {
+  id: string;
+  name: string;
+  email: string;
+  department: string;
+  specialty: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+}
+
+export interface TeamAssignment {
+  id: string;
+  teamId: string;
+  evaluatorId: string;
+  evaluatorName: string;
+  priority: "Normal" | "High" | "Urgent";
+  status: "Assigned" | "In Progress" | "Evaluated";
+  assignedBy: string;
+  assignedAt: string;
+  updatedAt: string;
+  notes: string;
+}
+
+export type TeacherRecommendation =
+  | "Approve"
+  | "Needs Revision"
+  | "Flag Plagiarism / Incomplete";
+
+export interface TeacherEvaluation {
+  id: string;
+  teamId: string;
+  evaluatorId: string;
+  evaluatorName: string;
+  deploymentScore: number;
+  frontendScore: number;
+  backendScore: number;
+  evidenceScore: number;
+  promptScore: number;
+  totalScore: number;
+  recommendation: TeacherRecommendation;
+  strengths: string;
+  improvements: string;
+  comments: string;
+  submittedAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorRole: UserRole | "system" | "anonymous";
+  actorId: string;
+  action: string;
+  target: string;
+  outcome: "success" | "denied" | "error";
+  detail: string;
+}
 
 export interface CriterionScore {
   name: string;
@@ -132,6 +204,21 @@ export interface SubmissionRow extends SubmissionInput {
   Google_Docs_URL: string;
   PDF_Report_URL: string;
   Faculty_Adjusted_Score: number | "";
+  AI_Engine_Used?: AiEngineState;
+  Teacher_Avg_Score?: number | "";
+  Assigned_Evaluator_IDs?: string[];
+  Repo_Evidence_JSON?: string;
+  Website_Evidence_JSON?: string;
+}
+
+export interface PublicLeaderboardEntry {
+  Rank: number;
+  Team_ID: string;
+  Team_Name: string;
+  Project_Title: string;
+  Evaluation_Status: EvaluationStatus;
+  Final_Score: number | "";
+  Classification: string;
 }
 
 export interface FacultyReviewRow {
@@ -204,7 +291,7 @@ export interface StoredReport {
   reportTitle: string;
   reportText: string;
   html: string;
-  engineMode: "live-gemini" | "built-in-rubric";
+  engineMode: "live-gemini" | "teacher-and-deterministic";
   generatedAt: string;
 }
 
@@ -219,10 +306,10 @@ export interface WorkflowRunLog {
   runId: string;
   startedAt: string;
   finishedAt: string;
-  trigger: "manual-batch" | "single-team" | "faculty-sync";
+  trigger: "manual-batch" | "single-team" | "faculty-sync" | "teacher-eval";
   batchSize: number;
   processedTeams: string[];
-  engineMode: "live-gemini" | "built-in-rubric";
+  engineMode: "live-gemini" | "teacher-and-deterministic";
   steps: StepTrace[];
 }
 
@@ -243,8 +330,27 @@ export interface PublicConfigStatus {
   n8nWebhookUrl: string;
 }
 
+export interface ConnectionCheckItem {
+  service: "gemini" | "github" | "browserless" | "n8n";
+  configured: boolean;
+  ok: boolean;
+  status: string;
+  latencyMs: number;
+  detail: string;
+}
+
+export interface EvaluatorWorkspacePayload {
+  evaluator: EvaluatorAccount;
+  assignments: TeamAssignment[];
+  teams: SubmissionRow[];
+  myEvaluations: TeacherEvaluation[];
+  availableReportTeamIds: string[];
+}
+
 export interface MasterDatabase {
   submissions: SubmissionRow[];
+  assignments: TeamAssignment[];
+  teacherEvaluations: TeacherEvaluation[];
   facultyReview: FacultyReviewRow[];
   aiEvaluations: AiEvaluationRow[];
   clearAnalysis: ClearAnalysisRow[];
@@ -252,4 +358,5 @@ export interface MasterDatabase {
   leaderboard: LeaderboardRow[];
   reports: Record<string, StoredReport>;
   runLogs: WorkflowRunLog[];
+  auditLogs: AuditLogEntry[];
 }

@@ -1,10 +1,16 @@
 import type { RepoEvidence, WebsiteEvidence } from "@/lib/types";
+import {
+  assertSafeExternalUrl,
+  safeExternalFetch,
+} from "@/lib/security/network";
 
 const IGNORED_PATH_REGEX =
   /(node_modules|dist|build|\.next|\.env|secret|private|lock|\.png$|\.jpg$|\.mp4$)/i;
 const FRONTEND_PATH_REGEX = /(src|app|pages|components|public|styles)/i;
 const BACKEND_PATH_REGEX =
   /(server|backend|api|routes|controllers|models|schema|migrations|Dockerfile|requirements\.txt|pyproject\.toml|main\.py|app\.py)/i;
+
+const GITHUB_SEGMENT_REGEX = /^[A-Za-z0-9._-]{1,100}$/;
 
 interface GitHubTreeResponse {
   tree?: Array<{ path: string; type?: string }>;
@@ -33,7 +39,12 @@ export async function collectGitHubEvidence(
   repo: string,
   githubToken?: string
 ): Promise<{ accessible: boolean; evidence: RepoEvidence }> {
-  if (!owner || !repo) {
+  if (
+    !owner ||
+    !repo ||
+    !GITHUB_SEGMENT_REGEX.test(owner) ||
+    !GITHUB_SEGMENT_REGEX.test(repo)
+  ) {
     return {
       accessible: false,
       evidence: {
@@ -56,18 +67,27 @@ export async function collectGitHubEvidence(
     headers.Authorization = `Bearer ${githubToken.trim()}`;
   }
 
+  const encodedOwner = encodeURIComponent(owner);
+  const encodedRepo = encodeURIComponent(repo);
+
   try {
-    const [metaRes, treeRes, readmeRes] = await Promise.all([
+    const metaRes = await fetchWithTimeout(
+      `https://api.github.com/repos/${encodedOwner}/${encodedRepo}`,
+      { headers }
+    );
+    const accessible = metaRes.status === 200;
+    const metaJson = accessible
+      ? ((await metaRes.json().catch(() => ({}))) as GitHubRepoResponse)
+      : {};
+    const branchRef = String(metaJson.default_branch || "HEAD");
+
+    const [treeRes, readmeRes] = await Promise.all([
       fetchWithTimeout(
-        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+        `https://api.github.com/repos/${encodedOwner}/${encodedRepo}/git/trees/${encodeURIComponent(branchRef)}?recursive=1`,
         { headers }
       ),
       fetchWithTimeout(
-        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/HEAD?recursive=1`,
-        { headers }
-      ),
-      fetchWithTimeout(
-        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/readme`,
+        `https://api.github.com/repos/${encodedOwner}/${encodedRepo}/readme`,
         {
           headers: {
             ...headers,
@@ -77,10 +97,6 @@ export async function collectGitHubEvidence(
       ),
     ]);
 
-    const accessible = metaRes.status === 200;
-    const metaJson = accessible
-      ? ((await metaRes.json().catch(() => ({}))) as GitHubRepoResponse)
-      : {};
     const treeJson =
       treeRes.status === 200
         ? ((await treeRes.json().catch(() => ({}))) as GitHubTreeResponse)
@@ -193,7 +209,28 @@ export async function auditLiveWebsite(
     };
   }
 
-  // Prefer Browserless headless audit when token is configured (mirrors node 11)
+  // Enforce strict SSRF policy BEFORE Browserless or direct HTTP fetch
+  try {
+    await assertSafeExternalUrl(url, { allowLocalhost: false });
+  } catch (err) {
+    return {
+      submitted_url: url,
+      http_status: 0,
+      load_status: "failed_or_unavailable",
+      page_title: "",
+      visible_text_excerpt: "",
+      button_count: 0,
+      form_count: 0,
+      navigation_items: [],
+      console_errors: [],
+      limitations: [
+        err instanceof Error
+          ? err.message
+          : "URL blocked by SSRF security policy",
+      ],
+    };
+  }
+
   if (browserlessToken?.trim()) {
     try {
       const code =
@@ -231,23 +268,22 @@ export async function auditLiveWebsite(
         }
       }
     } catch {
-      // Fall through to direct HTTP audit with clear limitation note
+      // Fall through to SSRF-guarded direct HTTP fetch
     }
   }
 
-  // Fallback: direct HTTP fetch audit (honest about non-headless scope)
   try {
-    const res = await fetchWithTimeout(
+    const res = await safeExternalFetch(
       url,
       {
         method: "GET",
-        redirect: "follow",
         headers: {
           "User-Agent": "AI-Hackathon-Master-Evaluator/1.0",
           Accept: "text/html,application/xhtml+xml,*/*",
         },
       },
-      9000
+      9000,
+      { allowLocalhost: false, maxRedirects: 3 }
     );
     const loaded = res.status >= 200 && res.status < 400;
     const html = await res.text().catch(() => "");
@@ -264,8 +300,8 @@ export async function auditLiveWebsite(
       console_errors: [],
       limitations: [
         browserlessToken?.trim()
-          ? "Browserless unavailable; inspected via direct HTTP fetch (client-side JS runtime errors not captured)"
-          : "Direct HTTP fetch audit (Browserless token not configured; client-side JS runtime/console errors not captured)",
+          ? "Browserless unavailable; inspected via SSRF-guarded direct HTTP fetch"
+          : "Direct HTTP fetch audit (Browserless token not configured; client-side JS runtime errors not captured)",
       ],
     };
   } catch (err) {
@@ -287,7 +323,7 @@ export async function auditLiveWebsite(
 }
 
 /**
- * Mirrors n8n node "12 - Build Evidence JSON" deterministic scoring (screenshot-free)
+ * Mirrors n8n node "12 - Build Evidence JSON" deterministic scoring (screenshot-free).
  */
 export function computeDeterministicScores(
   repoEvidence: RepoEvidence,
