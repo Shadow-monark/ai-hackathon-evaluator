@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { validateSubmission } from "@/lib/evaluator/validation";
 import { computeAnalyticsAndLeaderboard } from "@/lib/evaluator/analytics";
+import { runWorkflowBatch } from "@/lib/evaluator/runner";
 import {
   appendAuditLog,
   mutateDatabase,
@@ -136,19 +137,35 @@ export async function POST(req: Request) {
   }
 
   const passcode = String(payload.teamPasscode ?? "").trim();
-  const passcodeCheck = await registerOrVerifyTeamPasscode({
-    teamId,
-    passcode,
-    isExistingTeam: Boolean(prevTeam),
-    isAdminOverride: auth.session.role === "admin",
-  });
-  if (!passcodeCheck.ok) {
+  const isVerifiedOwner =
+    Boolean(prevTeam) &&
+    auth.session.role === "student" &&
+    Boolean(prevTeam?.Owner_Contact) &&
+    prevTeam?.Owner_Contact === callerContact;
+
+  if (passcode) {
+    const passcodeCheck = await registerOrVerifyTeamPasscode({
+      teamId,
+      passcode,
+      isExistingTeam: Boolean(prevTeam),
+      isAdminOverride: auth.session.role === "admin" || isVerifiedOwner,
+    });
+    if (!passcodeCheck.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: passcodeCheck.error || "Team passcode verification failed",
+        },
+        { status: prevTeam ? 403 : 422 }
+      );
+    }
+  } else if (prevTeam && auth.session.role !== "admin" && !isVerifiedOwner) {
     return NextResponse.json(
       {
         ok: false,
-        error: passcodeCheck.error || "Team passcode verification failed",
+        error: "Team Access Passcode is required for existing teams",
       },
-      { status: prevTeam ? 403 : 422 }
+      { status: 403 }
     );
   }
 
@@ -210,6 +227,29 @@ export async function POST(req: Request) {
     return row;
   });
 
+  // Run automated GitHub & live deployment audit (plus Gemini AI if configured) immediately on valid submit
+  let latestSubmission = saved;
+  let hasReport = false;
+  let evaluatedNow = false;
+  if (!payload.allowIncomplete) {
+    try {
+      const batch = await runWorkflowBatch({
+        teamId: saved.Team_ID,
+        actorId: callerContact,
+      });
+      const updatedRow = batch.database.submissions.find(
+        (s) => s.Team_ID === saved.Team_ID
+      );
+      if (updatedRow) {
+        latestSubmission = updatedRow;
+        evaluatedNow = true;
+      }
+      hasReport = Boolean(batch.database.reports[saved.Team_ID]);
+    } catch {
+      // Non-fatal: submission stays saved as Pending so Admin can retry anytime
+    }
+  }
+
   let n8nForwarded = false;
   let n8nWarning = "";
   const cfg = await readConfig();
@@ -220,7 +260,7 @@ export async function POST(req: Request) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(saved),
+          body: JSON.stringify(latestSubmission),
         },
         7000,
         { allowLocalhost: true, maxRedirects: 1 }
@@ -235,7 +275,9 @@ export async function POST(req: Request) {
   return NextResponse.json(
     {
       ok: true,
-      submission: saved,
+      submission: latestSubmission,
+      hasReport,
+      evaluatedNow,
       validation_status: check.validation_status,
       issues: check.issues,
       estimatedTokens: check.total_tokens,

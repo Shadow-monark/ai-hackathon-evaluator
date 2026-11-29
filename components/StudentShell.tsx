@@ -48,8 +48,15 @@ export function StudentShell({
   const [studentSession, setStudentSession] = useState<StudentSessionView | null>(
     initialSession
   );
-  const [authTab, setAuthTab] = useState<"signin" | "signup" | "otp">("signin");
-  const [channel, setChannel] = useState<OtpChannel>("email");
+
+  const anyOtpReady = otpChannels.emailReady || otpChannels.phoneReady;
+  const [authTab, setAuthTab] = useState<"signin" | "signup">("signin");
+  const [signInMethod, setSignInMethod] = useState<"otp" | "password">(
+    anyOtpReady ? "otp" : "password"
+  );
+  const [channel, setChannel] = useState<OtpChannel>(
+    !otpChannels.emailReady && otpChannels.phoneReady ? "phone" : "email"
+  );
   const [studentName, setStudentName] = useState("");
   const [contact, setContact] = useState("");
   const [password, setPassword] = useState("");
@@ -66,6 +73,13 @@ export function StudentShell({
     initialUnlockedTeam
   );
   const [reportTeamId, setReportTeamId] = useState<string | null>(null);
+
+  const activeChannel: OtpChannel =
+    otpChannels.emailReady && !otpChannels.phoneReady
+      ? "email"
+      : !otpChannels.emailReady && otpChannels.phoneReady
+        ? "phone"
+        : channel;
 
   const refreshPublicStandings = useCallback(async () => {
     const res = await fetch("/api/submissions", { cache: "no-store" });
@@ -119,7 +133,7 @@ export function StudentShell({
     }
   }
 
-  async function handleFirstTimeSignUp(e: React.FormEvent) {
+  async function handleSignUp(e: React.FormEvent) {
     e.preventDefault();
     if (password !== confirmPassword) {
       setAuthError("Passwords do not match");
@@ -135,15 +149,38 @@ export function StudentShell({
           name: studentName.trim(),
           contact: contact.trim(),
           password,
+          verifyWithOtp: true,
         }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
+        step?: "otp_required" | "authenticated";
+        challengeId?: string;
+        channel?: OtpChannel;
+        provider?: string;
+        destinationMasked?: string;
         session?: { id: string; name: string; verifiedContact?: string };
         error?: string;
       };
-      if (!res.ok || !data.ok || !data.session) {
+      if (!res.ok || !data.ok) {
         throw new Error(data.error || "Sign up failed");
+      }
+      if (
+        data.step === "otp_required" &&
+        data.challengeId &&
+        data.channel &&
+        data.destinationMasked
+      ) {
+        setChallenge({
+          challengeId: data.challengeId,
+          channel: data.channel,
+          provider: data.provider || "agentmail",
+          destinationMasked: data.destinationMasked,
+        });
+        return;
+      }
+      if (!data.session) {
+        throw new Error("Registration did not return a session");
       }
       setStudentSession({
         id: data.session.id,
@@ -160,14 +197,7 @@ export function StudentShell({
     }
   }
 
-  const activeChannel: OtpChannel =
-    otpChannels.emailReady && !otpChannels.phoneReady
-      ? "email"
-      : !otpChannels.emailReady && otpChannels.phoneReady
-        ? "phone"
-        : channel;
-
-  async function handleSendOtp(e: React.FormEvent) {
+  async function handleSendLoginOtp(e: React.FormEvent) {
     e.preventDefault();
     setAuthLoading(true);
     setAuthError("");
@@ -178,7 +208,6 @@ export function StudentShell({
         body: JSON.stringify({
           role: "student",
           channel: activeChannel,
-          name: studentName.trim(),
           contact: contact.trim(),
         }),
       });
@@ -196,7 +225,7 @@ export function StudentShell({
       setChallenge({
         challengeId: data.challengeId,
         channel: data.channel,
-        provider: data.provider || "server-console",
+        provider: data.provider || "agentmail",
         destinationMasked: data.destinationMasked,
       });
     } catch (err) {
@@ -217,17 +246,17 @@ export function StudentShell({
   }
 
   const handleSubmittedSuccess = useCallback(
-    async (submission: SubmissionRow) => {
+    async (submission: SubmissionRow, hasReport = false) => {
       setUnlockedTeam({
         submission,
-        hasReport: false,
+        hasReport,
       });
       await refreshPublicStandings();
     },
     [refreshPublicStandings]
   );
 
-  // Student Sign In, First-Time Sign Up, or OTP gate (zero Admin links exposed)
+  // Unified 2-Tab Student Auth Gate (Sign In [Email OTP | Password] or Verified Sign Up)
   if (!studentSession) {
     return (
       <div className="flex min-h-screen items-center justify-center px-4 py-10">
@@ -241,20 +270,26 @@ export function StudentShell({
                 HackEval Student Portal
               </h1>
               <p className="text-xs text-slate-600">
-                Sign in or create your first-time student account to submit &amp; track your project.
+                Sign in or create a verified student account to submit &amp; track your project.
               </p>
             </div>
           </div>
 
           {!challenge && (
-            <div className="glass-pill mt-5 grid grid-cols-3 gap-1 rounded-full p-1">
+            <div
+              role="tablist"
+              aria-label="Account Access"
+              className="glass-pill mt-5 grid grid-cols-2 gap-1 rounded-full p-1"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={authTab === "signin"}
                 onClick={() => {
                   setAuthTab("signin");
                   setAuthError("");
                 }}
-                className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-full py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold transition ${
                   authTab === "signin"
                     ? "bg-indigo-600 text-white shadow-sm"
                     : "text-slate-700 hover:text-slate-950"
@@ -265,11 +300,13 @@ export function StudentShell({
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={authTab === "signup"}
                 onClick={() => {
                   setAuthTab("signup");
                   setAuthError("");
                 }}
-                className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-full py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold transition ${
                   authTab === "signup"
                     ? "bg-indigo-600 text-white shadow-sm"
                     : "text-slate-700 hover:text-slate-950"
@@ -278,21 +315,6 @@ export function StudentShell({
                 <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                 Sign Up
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab("otp");
-                  setAuthError("");
-                }}
-                className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-full py-1.5 text-xs font-semibold transition ${
-                  authTab === "otp"
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : "text-slate-700 hover:text-slate-950"
-                }`}
-              >
-                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                OTP Login
-              </button>
             </div>
           )}
 
@@ -300,94 +322,209 @@ export function StudentShell({
             <OtpVerifyStep
               expectedRole="student"
               challenge={challenge}
-              onBack={() => setChallenge(null)}
+              onBack={() => {
+                setChallenge(null);
+                setAuthError("");
+              }}
               onVerified={({ session }) => {
                 setStudentSession({
                   id: session.id,
                   name: session.name,
                   verifiedContact: session.verifiedContact || contact.trim(),
                 });
+                setPassword("");
+                setConfirmPassword("");
                 setChallenge(null);
                 router.refresh();
               }}
             />
           ) : authTab === "signin" ? (
-            <form onSubmit={handlePasswordSignIn} className="mt-5 space-y-4">
-              {authError && (
-                <div
-                  role="alert"
-                  className="rounded-2xl border border-rose-400/50 bg-rose-50/85 px-4 py-3 text-xs text-rose-900"
-                >
-                  {authError}
+            <div className="mt-5 space-y-4">
+              {anyOtpReady && (
+                <div className="glass-pill grid grid-cols-2 gap-1 rounded-full p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignInMethod("otp");
+                      setAuthError("");
+                    }}
+                    className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                      signInMethod === "otp"
+                        ? "bg-white text-indigo-700 shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                    Email OTP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignInMethod("password");
+                      setAuthError("");
+                    }}
+                    className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                      signInMethod === "password"
+                        ? "bg-white text-indigo-700 shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                    Password
+                  </button>
                 </div>
               )}
 
-              <div>
-                <label
-                  htmlFor="stu-login-contact"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Gmail / Email or Mobile Number *
-                </label>
-                <input
-                  id="stu-login-contact"
-                  type="text"
-                  required
-                  value={contact}
-                  onChange={(e) => setContact(e.target.value)}
-                  placeholder="student@gmail.com or +919876543210"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
-                />
-              </div>
+              {signInMethod === "otp" && anyOtpReady ? (
+                <form onSubmit={handleSendLoginOtp} className="space-y-4">
+                  {authError && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl border border-rose-400/50 bg-rose-50/85 px-4 py-3 text-xs text-rose-900"
+                    >
+                      {authError}
+                    </div>
+                  )}
 
-              <div>
-                <label
-                  htmlFor="stu-login-password"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Password *
-                </label>
-                <input
-                  id="stu-login-password"
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
-                />
-              </div>
+                  {otpChannels.phoneReady && otpChannels.emailReady && (
+                    <div className="glass-pill grid grid-cols-2 gap-1 rounded-full p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChannel("email");
+                          setContact("");
+                          setAuthError("");
+                        }}
+                        className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                          activeChannel === "email"
+                            ? "bg-indigo-600 text-white shadow-sm"
+                            : "text-slate-700 hover:text-slate-950"
+                        }`}
+                      >
+                        <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                        Email
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChannel("phone");
+                          setContact("");
+                          setAuthError("");
+                        }}
+                        className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                          activeChannel === "phone"
+                            ? "bg-indigo-600 text-white shadow-sm"
+                            : "text-slate-700 hover:text-slate-950"
+                        }`}
+                      >
+                        <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                        Mobile SMS
+                      </button>
+                    </div>
+                  )}
 
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:opacity-60"
-              >
-                {authLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <LogIn className="h-4 w-4" aria-hidden="true" />
-                )}
-                Sign In to Student Portal
-              </button>
+                  <div>
+                    <label
+                      htmlFor="stu-otp-contact"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      {activeChannel === "email"
+                        ? "Gmail / Email Address *"
+                        : "Mobile Number (with +91) *"}
+                    </label>
+                    <input
+                      id="stu-otp-contact"
+                      type={activeChannel === "email" ? "email" : "tel"}
+                      required
+                      value={contact}
+                      onChange={(e) => setContact(e.target.value)}
+                      placeholder={
+                        activeChannel === "email"
+                          ? "student@gmail.com"
+                          : "+919876543210"
+                      }
+                      className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
+                    />
+                  </div>
 
-              <p className="text-center text-[11px] text-slate-600">
-                First time here?{" "}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthTab("signup");
-                    setAuthError("");
-                  }}
-                  className="cursor-pointer font-semibold text-indigo-700 underline-offset-2 hover:underline"
-                >
-                  Create an account (Sign Up)
-                </button>
-              </p>
-            </form>
-          ) : authTab === "signup" ? (
-            <form onSubmit={handleFirstTimeSignUp} className="mt-5 space-y-3.5">
+                  <button
+                    type="submit"
+                    disabled={authLoading}
+                    className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:opacity-60"
+                  >
+                    {authLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <KeyRound className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    Send 6-Digit Login OTP
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handlePasswordSignIn} className="space-y-4">
+                  {authError && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl border border-rose-400/50 bg-rose-50/85 px-4 py-3 text-xs text-rose-900"
+                    >
+                      {authError}
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="stu-login-contact"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Gmail / Email or Mobile Number *
+                    </label>
+                    <input
+                      id="stu-login-contact"
+                      type="text"
+                      required
+                      value={contact}
+                      onChange={(e) => setContact(e.target.value)}
+                      placeholder="student@gmail.com or +919876543210"
+                      className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="stu-login-password"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Password *
+                    </label>
+                    <input
+                      id="stu-login-password"
+                      type="password"
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={authLoading}
+                    className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:opacity-60"
+                  >
+                    {authLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <LogIn className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    Sign In
+                  </button>
+                </form>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleSignUp} className="mt-5 space-y-3.5">
               {authError && (
                 <div
                   role="alert"
@@ -421,15 +558,21 @@ export function StudentShell({
                   htmlFor="stu-signup-contact"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  Gmail / Email or Mobile Number *
+                  {otpChannels.phoneReady
+                    ? "Gmail / Email or Mobile Number *"
+                    : "Gmail / Email Address *"}
                 </label>
                 <input
                   id="stu-signup-contact"
-                  type="text"
+                  type={otpChannels.phoneReady ? "text" : "email"}
                   required
                   value={contact}
                   onChange={(e) => setContact(e.target.value)}
-                  placeholder="student@gmail.com or +919876543210"
+                  placeholder={
+                    otpChannels.phoneReady
+                      ? "student@gmail.com or +919876543210"
+                      : "student@gmail.com"
+                  }
                   className="glass-input mt-1 w-full rounded-2xl px-4 py-2 font-mono text-xs text-slate-900 placeholder-slate-400"
                 />
               </div>
@@ -482,130 +625,9 @@ export function StudentShell({
                 ) : (
                   <UserPlus className="h-4 w-4" aria-hidden="true" />
                 )}
-                Create Student Account &amp; Continue
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleSendOtp} className="mt-5 space-y-4">
-              {authError && (
-                <div
-                  role="alert"
-                  className="rounded-2xl border border-rose-400/50 bg-rose-50/85 px-4 py-3 text-xs text-rose-900"
-                >
-                  {authError}
-                </div>
-              )}
-
-              {otpChannels.phoneReady && otpChannels.emailReady ? (
-                <div className="glass-pill grid grid-cols-2 gap-1 rounded-full p-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setChannel("email");
-                      setContact("");
-                      setAuthError("");
-                    }}
-                    className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
-                      activeChannel === "email"
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : "text-slate-700 hover:text-slate-950"
-                    }`}
-                  >
-                    <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                    Gmail / Email
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setChannel("phone");
-                      setContact("");
-                      setAuthError("");
-                    }}
-                    className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
-                      activeChannel === "phone"
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : "text-slate-700 hover:text-slate-950"
-                    }`}
-                  >
-                    <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                    Mobile Number
-                  </button>
-                </div>
-              ) : otpChannels.emailReady ? (
-                <div className="glass-subwidget flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-medium text-emerald-800">
-                  <Mail className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                  <span>
-                    Email OTP Active — 6-digit code sent via Gmail/Email. (For mobile number login, use Password in Sign In / Sign Up above.)
-                  </span>
-                </div>
-              ) : otpChannels.phoneReady ? (
-                <div className="glass-subwidget flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-medium text-emerald-800">
-                  <Phone className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                  <span>Mobile SMS OTP Active — enter your number with +91 below.</span>
-                </div>
-              ) : null}
-
-              <div>
-                <label
-                  htmlFor="stu-name"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Your Full Name *
-                </label>
-                <input
-                  id="stu-name"
-                  type="text"
-                  required
-                  value={studentName}
-                  onChange={(e) => setStudentName(e.target.value)}
-                  placeholder="Enter your name"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 text-xs text-slate-900 placeholder-slate-400"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="stu-contact"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  {activeChannel === "email" ? "Gmail / Email Address *" : "Mobile Number (with +91) *"}
-                </label>
-                <input
-                  id="stu-contact"
-                  type={activeChannel === "email" ? "email" : "tel"}
-                  required
-                  value={contact}
-                  onChange={(e) => setContact(e.target.value)}
-                  placeholder={
-                    activeChannel === "email" ? "student@gmail.com" : "+919876543210"
-                  }
-                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
-                />
-              </div>
-
-              {((activeChannel === "email" && !otpChannels.emailReady) ||
-                (activeChannel === "phone" && !otpChannels.phoneReady)) && (
-                <div
-                  role="status"
-                  className="rounded-2xl border border-amber-400/60 bg-amber-50/90 px-4 py-3 text-[11px] text-amber-950"
-                >
-                  {activeChannel === "email"
-                    ? "Email OTP is not configured yet — use Sign Up / Sign In with Password above until Organizer connects AgentMail or Gmail SMTP."
-                    : "Mobile SMS OTP (Twilio) is not configured yet — use Sign Up / Sign In with Password above."}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:opacity-60"
-              >
-                {authLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <KeyRound className="h-4 w-4" aria-hidden="true" />
-                )}
-                Send 6-Digit OTP
+                {otpChannels.emailReady
+                  ? "Verify Email OTP & Sign Up"
+                  : "Create Account & Continue"}
               </button>
             </form>
           )}
@@ -663,7 +685,7 @@ export function StudentShell({
 
           <div className="flex items-center gap-2">
             <span className="glass-pill hidden rounded-full px-3 py-1 font-mono text-[11px] text-slate-700 md:inline-flex">
-              {hasGeminiKey ? "Live Gemini + Faculty" : "Verified + Faculty"}
+              {hasGeminiKey ? "Live Gemini AI + Admin" : "Automated Checks + Admin"}
             </span>
             <button
               type="button"

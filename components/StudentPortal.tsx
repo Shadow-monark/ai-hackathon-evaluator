@@ -39,7 +39,7 @@ interface StudentPortalProps {
   unlockedTeam: UnlockedTeamData | null;
   onTeamUnlocked: (data: UnlockedTeamData) => void;
   onSwitchMode: (mode: "submit" | "track") => void;
-  onSubmitted: (submission: SubmissionRow) => Promise<void>;
+  onSubmitted: (submission: SubmissionRow, hasReport?: boolean) => Promise<void>;
   onOpenReport: (teamId: string) => void;
 }
 
@@ -207,10 +207,8 @@ export function StudentPortal({
       }
     }
 
-    const passcodeRequired =
-      unlockedTeam?.submission.Team_ID !== form.Team_ID.trim();
-    if (passcodeRequired && teamPasscode.trim().length < 6) {
-      const msg = "Team Access Passcode must be at least 6 characters";
+    if (teamPasscode.trim().length > 0 && teamPasscode.trim().length < 6) {
+      const msg = "Optional Team Share PIN must be at least 6 characters when provided";
       nextFieldErrors.teamPasscode = msg;
       summary.push({ id: "field-team-passcode", message: msg, step: 1 });
     }
@@ -238,6 +236,8 @@ export function StudentPortal({
       const data = (await res.json()) as {
         ok?: boolean;
         submission?: SubmissionRow;
+        hasReport?: boolean;
+        evaluatedNow?: boolean;
         error?: string;
         issues?: string[];
         n8nForwarded?: boolean;
@@ -248,12 +248,15 @@ export function StudentPortal({
         );
       }
       setLookupTeamId(data.submission.Team_ID);
+      const sub = data.submission;
+      const summaryStatus =
+        data.evaluatedNow && sub.Deployment_Score !== ""
+          ? `Submitted & verified ${sub.Submission_ID} — Deployment ${sub.Deployment_Score}/20, Evidence ${sub.Evidence_Score}/15 (${sub.Evaluation_Status}).`
+          : `Queued ${sub.Submission_ID} securely.`;
       setSubmitBanner(
-        `Queued ${data.submission.Submission_ID} securely.${
-          data.n8nForwarded ? " Forwarded to n8n webhook." : ""
-        }`
+        `${summaryStatus}${data.n8nForwarded ? " Forwarded to n8n webhook." : ""}`
       );
-      await onSubmitted(data.submission);
+      await onSubmitted(data.submission, Boolean(data.hasReport));
     } catch (err) {
       setErrorSummary([
         {
@@ -571,7 +574,7 @@ export function StudentPortal({
             Submit Your Hackathon Project
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            2 clean steps — your GitHub repo and live URL are verified automatically and queued for AI rubric scoring.
+            2 quick steps — your GitHub repo and live URL are verified automatically right when you submit.
           </p>
         </div>
 
@@ -731,7 +734,7 @@ export function StudentPortal({
 
               <div>
                 <label htmlFor="field-team-passcode" className="block text-xs font-semibold text-slate-700">
-                  Team Access Passcode * (min 6 chars)
+                  Team Share PIN <span className="font-normal text-slate-500">(optional — lets teammates unlock scorecard)</span>
                 </label>
                 <input
                   id="field-team-passcode"
@@ -745,7 +748,7 @@ export function StudentPortal({
                       return next;
                     });
                   }}
-                  placeholder="Create a Team Access Passcode"
+                  placeholder="Optional min 6-char PIN (your login already owns this team)"
                   className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-sm text-slate-900 placeholder-slate-400"
                 />
                 {fieldErrors.teamPasscode && (

@@ -13,6 +13,7 @@ import {
   authenticateStudentPassword,
   prepareAdminOtpChallenge,
   prepareStudentOtpChallenge,
+  prepareStudentSignupOtpChallenge,
   registerStudentAccount,
   setupInitialAdmin,
   verifyOtpChallenge,
@@ -509,6 +510,47 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
     expect(goodPw.ok).toBe(true);
     if (goodPw.ok) {
       expect(goodPw.session.sub).toBe("stu:kabir@gmail.com");
+    }
+
+    // OTP Sign In without passing name reuses saved student profile name
+    const otpWithoutName = await prepareStudentOtpChallenge({
+      channel: "email",
+      contact: "kabir@gmail.com",
+    });
+    expect(otpWithoutName.ok).toBe(true);
+    if (otpWithoutName.ok) {
+      expect(otpWithoutName.subjectName).toBe("Kabir Verma");
+    }
+
+    // Sign Up with Email OTP creates the verified student account only after valid OTP
+    const otpSignup = await prepareStudentSignupOtpChallenge({
+      name: "Meera Nair",
+      contact: "meera@gmail.com",
+      password: "MeeraPass#1",
+    });
+    expect(otpSignup.ok).toBe(true);
+    if (otpSignup.ok) {
+      const preVerifyAuth = await authenticateStudentPassword({
+        contact: "meera@gmail.com",
+        password: "MeeraPass#1",
+      });
+      expect(preVerifyAuth.ok).toBe(false);
+
+      const verified = await verifyOtpChallenge({
+        challengeId: otpSignup.challengeId,
+        code: otpSignup.code,
+        expectedRole: "student",
+      });
+      expect(verified.ok).toBe(true);
+      if (verified.ok) {
+        expect(verified.session.name).toBe("Meera Nair");
+      }
+
+      const postVerifyAuth = await authenticateStudentPassword({
+        contact: "meera@gmail.com",
+        password: "MeeraPass#1",
+      });
+      expect(postVerifyAuth.ok).toBe(true);
     }
   });
 });

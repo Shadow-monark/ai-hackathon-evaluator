@@ -36,10 +36,18 @@ interface StoredStudent {
   email: string;
   phone: string;
   passwordHash: string;
+  emailVerified?: boolean;
   tokenVersion: number;
   createdAt: string;
   updatedAt: string;
   lastLoginAt?: string;
+}
+
+interface PendingStudentRegistration {
+  name: string;
+  email: string;
+  phone: string;
+  passwordHash: string;
 }
 
 interface StoredOtpChallenge {
@@ -54,6 +62,7 @@ interface StoredOtpChallenge {
   attempts: number;
   createdAt: number;
   expiresAt: number;
+  pendingRegistration?: PendingStudentRegistration;
 }
 
 interface AuthStore {
@@ -215,6 +224,7 @@ function createOtpChallengeInStore(
     channel: OtpChannel;
     destination: string;
     tokenVersion: number;
+    pendingRegistration?: PendingStudentRegistration;
   }
 ): { challengeId: string; code: string } {
   const now = Date.now();
@@ -241,6 +251,9 @@ function createOtpChallengeInStore(
     attempts: 0,
     createdAt: now,
     expiresAt: now + OTP_TTL_MS,
+    ...(params.pendingRegistration
+      ? { pendingRegistration: params.pendingRegistration }
+      : {}),
   };
   return { challengeId, code };
 }
@@ -308,7 +321,7 @@ export async function prepareAdminOtpChallenge(params: {
 }
 
 export async function prepareStudentOtpChallenge(params: {
-  name: string;
+  name?: string;
   channel: OtpChannel;
   contact: string;
 }): Promise<
@@ -340,15 +353,28 @@ export async function prepareStudentOtpChallenge(params: {
   }
 
   return authJsonStore.mutate((store) => {
-    const cleanName = params.name.trim() || destination;
-    const subjectId = `stu:${destination}`;
+    const existingStu = store.students.find(
+      (s) =>
+        (params.channel === "email" && s.email === destination) ||
+        (params.channel === "phone" &&
+          s.phone &&
+          normalizePhoneNumber(s.phone) === destination)
+    );
+    const derivedName =
+      params.channel === "email"
+        ? destination.split("@")[0] || destination
+        : destination;
+    const cleanName =
+      existingStu?.name || params.name?.trim() || derivedName;
+    const subjectId = existingStu?.id || `stu:${destination}`;
+    const tokenVersion = existingStu?.tokenVersion ?? 1;
     const { challengeId, code } = createOtpChallengeInStore(store, {
       role: "student",
       subjectId,
       subjectName: cleanName,
       channel: params.channel,
       destination,
-      tokenVersion: 1,
+      tokenVersion,
     });
 
     return {
@@ -358,6 +384,94 @@ export async function prepareStudentOtpChallenge(params: {
       channel: params.channel,
       destination,
       subjectId,
+      subjectName: cleanName,
+    };
+  });
+}
+
+export async function prepareStudentSignupOtpChallenge(params: {
+  name: string;
+  contact: string;
+  password: string;
+}): Promise<
+  | {
+      ok: true;
+      challengeId: string;
+      code: string;
+      channel: OtpChannel;
+      destination: string;
+      subjectName: string;
+    }
+  | { ok: false; error: string; status: number }
+> {
+  const cleanName = params.name.trim();
+  const rawContact = params.contact.trim();
+  const isEmailInput = rawContact.includes("@");
+  const email = isEmailInput ? rawContact.toLowerCase() : "";
+  const phone = isEmailInput ? "" : normalizePhoneNumber(rawContact);
+
+  if (!cleanName || cleanName.length < 2) {
+    return { ok: false, error: "Full name must be at least 2 characters", status: 400 };
+  }
+  if (isEmailInput && !isValidEmail(email)) {
+    return { ok: false, error: "Enter a valid Gmail or email address", status: 422 };
+  }
+  if (!isEmailInput && !isValidPhoneNumber(phone)) {
+    return {
+      ok: false,
+      error: "Enter a valid Gmail or mobile number with country code (e.g. +919876543210)",
+      status: 422,
+    };
+  }
+  if (params.password.length < 6) {
+    return {
+      ok: false,
+      error: "Password must be at least 6 characters",
+      status: 400,
+    };
+  }
+
+  const channel: OtpChannel = isEmailInput ? "email" : "phone";
+  const destination = email || phone;
+  const passwordHash = hashSecret(params.password);
+
+  return authJsonStore.mutate((store) => {
+    const existing = store.students.find(
+      (s) =>
+        (email && s.email === email) ||
+        (phone && s.phone && normalizePhoneNumber(s.phone) === phone)
+    );
+    if (existing && existing.passwordHash) {
+      return {
+        ok: false as const,
+        error: "Account already exists for this Email/Phone. Please use Sign In instead.",
+        status: 409,
+      };
+    }
+
+    const subjectId = existing?.id || `stu:${destination}`;
+    const tokenVersion = existing?.tokenVersion ?? 1;
+    const { challengeId, code } = createOtpChallengeInStore(store, {
+      role: "student",
+      subjectId,
+      subjectName: cleanName,
+      channel,
+      destination,
+      tokenVersion,
+      pendingRegistration: {
+        name: cleanName,
+        email,
+        phone,
+        passwordHash,
+      },
+    });
+
+    return {
+      ok: true as const,
+      challengeId,
+      code,
+      channel,
+      destination,
       subjectName: cleanName,
     };
   });
@@ -408,12 +522,12 @@ export async function registerStudentAccount(params: {
   const studentId = `stu:${verifiedContact}`;
 
   return authJsonStore.mutate((store) => {
-    const duplicate = store.students.some(
+    const existingIdx = store.students.findIndex(
       (s) =>
         (email && s.email === email) ||
         (phone && s.phone && normalizePhoneNumber(s.phone) === phone)
     );
-    if (duplicate) {
+    if (existingIdx >= 0 && store.students[existingIdx].passwordHash) {
       return {
         ok: false as const,
         error: "Account already exists for this Email/Phone. Please use Sign In instead.",
@@ -422,18 +536,33 @@ export async function registerStudentAccount(params: {
     }
 
     const nowIso = new Date().toISOString();
-    const record: StoredStudent = {
-      id: studentId,
-      name: cleanName,
-      email,
-      phone,
-      passwordHash: hashSecret(params.password),
-      tokenVersion: 1,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      lastLoginAt: nowIso,
-    };
-    store.students.push(record);
+    let record: StoredStudent;
+    if (existingIdx >= 0) {
+      record = {
+        ...store.students[existingIdx],
+        name: cleanName,
+        email: email || store.students[existingIdx].email,
+        phone: phone || store.students[existingIdx].phone,
+        passwordHash: hashSecret(params.password),
+        updatedAt: nowIso,
+        lastLoginAt: nowIso,
+      };
+      store.students[existingIdx] = record;
+    } else {
+      record = {
+        id: studentId,
+        name: cleanName,
+        email,
+        phone,
+        passwordHash: hashSecret(params.password),
+        emailVerified: false,
+        tokenVersion: 1,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        lastLoginAt: nowIso,
+      };
+      store.students.push(record);
+    }
 
     const nowMs = Date.now();
     return {
@@ -476,10 +605,24 @@ export async function authenticateStudentPassword(params: {
         (s.email && s.email === lower) ||
         (s.phone && normalizePhoneNumber(s.phone) === phoneNorm)
     );
-    if (!stu || !verifySecret(params.password, stu.passwordHash)) {
+    if (!stu) {
       return {
         ok: false as const,
-        error: "Invalid Email/Phone or Password (first-time users: please Sign Up first)",
+        error: "Invalid Email/Phone or Password (new users: use Sign Up)",
+        status: 401,
+      };
+    }
+    if (!stu.passwordHash) {
+      return {
+        ok: false as const,
+        error: "This account uses Email OTP — sign in with Email OTP or set a password via Sign Up.",
+        status: 401,
+      };
+    }
+    if (!verifySecret(params.password, stu.passwordHash)) {
+      return {
+        ok: false as const,
+        error: "Invalid Email/Phone or Password (new users: use Sign Up)",
         status: 401,
       };
     }
@@ -560,17 +703,84 @@ export async function verifyOtpChallenge(params: {
       };
     }
 
-    // Consume single-use challenge immediately
+    // Consume single-use challenge immediately and commit verified student registration/login if applicable
     delete store.otpChallenges[id];
+
+    let sessionName = ch.subjectName;
+    let sessionVersion = ch.tokenVersion;
+
+    if (ch.role === "student") {
+      const nowIso = new Date().toISOString();
+      const idx = store.students.findIndex(
+        (s) =>
+          s.id === ch.subjectId ||
+          (ch.channel === "email" && s.email === ch.destination) ||
+          (ch.channel === "phone" &&
+            s.phone &&
+            normalizePhoneNumber(s.phone) === ch.destination)
+      );
+      if (ch.pendingRegistration) {
+        const reg = ch.pendingRegistration;
+        if (idx >= 0) {
+          const prev = store.students[idx];
+          store.students[idx] = {
+            ...prev,
+            name: reg.name,
+            email: reg.email || prev.email,
+            phone: reg.phone || prev.phone,
+            passwordHash: reg.passwordHash,
+            emailVerified: ch.channel === "email" || prev.emailVerified,
+            updatedAt: nowIso,
+            lastLoginAt: nowIso,
+          };
+          sessionVersion = store.students[idx].tokenVersion;
+        } else {
+          store.students.push({
+            id: ch.subjectId,
+            name: reg.name,
+            email: reg.email,
+            phone: reg.phone,
+            passwordHash: reg.passwordHash,
+            emailVerified: ch.channel === "email",
+            tokenVersion: ch.tokenVersion,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            lastLoginAt: nowIso,
+          });
+        }
+        sessionName = reg.name;
+      } else if (idx >= 0) {
+        store.students[idx].lastLoginAt = nowIso;
+        store.students[idx].updatedAt = nowIso;
+        if (ch.channel === "email") {
+          store.students[idx].emailVerified = true;
+        }
+        sessionName = store.students[idx].name;
+        sessionVersion = store.students[idx].tokenVersion;
+      } else {
+        store.students.push({
+          id: ch.subjectId,
+          name: ch.subjectName,
+          email: ch.channel === "email" ? ch.destination : "",
+          phone: ch.channel === "phone" ? ch.destination : "",
+          passwordHash: "",
+          emailVerified: ch.channel === "email",
+          tokenVersion: ch.tokenVersion,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          lastLoginAt: nowIso,
+        });
+      }
+    }
 
     return {
       ok: true as const,
       session: {
         sub: ch.subjectId,
         role: ch.role,
-        name: ch.subjectName,
+        name: sessionName,
         verifiedContact: ch.destination,
-        tokenVersion: ch.tokenVersion,
+        tokenVersion: sessionVersion,
         iat: now,
         exp: now + SESSION_TTL_MS,
       },
