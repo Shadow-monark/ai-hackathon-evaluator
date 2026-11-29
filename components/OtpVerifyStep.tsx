@@ -83,7 +83,7 @@ export function OtpVerifyStep({
         </p>
         <p className="mt-1 text-[11px] text-slate-600">
           {challenge.provider === "server-console"
-            ? "Gmail SMTP / Twilio SMS is not configured yet — enter the 6-digit OTP shown in your server terminal console."
+            ? "Gmail SMTP / Twilio SMS is not configured yet — check server/deployment logs or ask your Admin to configure email/SMS keys."
             : `Delivered via ${challenge.provider}. Valid for 5 minutes.`}
         </p>
       </div>
