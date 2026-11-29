@@ -23,6 +23,17 @@ function decodeSessionRole(rawToken: string | undefined): string | null {
   }
 }
 
+function buildPublicUrl(request: NextRequest, targetPath: string): URL {
+  const fwdHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = fwdHost || request.headers.get("host")?.trim();
+  if (host) {
+    const fwdProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    const proto = fwdProto || request.nextUrl.protocol.replace(":", "") || "https";
+    return new URL(targetPath, `${proto}://${host}`);
+  }
+  return new URL(targetPath, request.url);
+}
+
 /**
  * Next.js 16 edge gate: isolates students from staff portals (/admin, /evaluator) and protected APIs.
  * Full cryptographic HMAC + live AuthStore validation runs inside every route handler & SSR page.
@@ -34,10 +45,10 @@ export function proxy(request: NextRequest) {
   // Never let an authenticated student navigate into Admin or Teacher staff portals
   if (pathname.startsWith("/admin") || pathname.startsWith("/evaluator")) {
     if (role === "student") {
-      return NextResponse.redirect(new URL("/", request.url));
+      return NextResponse.redirect(buildPublicUrl(request, "/"));
     }
     if (pathname.startsWith("/admin") && role === "evaluator") {
-      return NextResponse.redirect(new URL("/evaluator", request.url));
+      return NextResponse.redirect(buildPublicUrl(request, "/evaluator"));
     }
     return NextResponse.next();
   }

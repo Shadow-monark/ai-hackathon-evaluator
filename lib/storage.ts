@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import { promises as fs } from "node:fs";
 import path from "node:path";
 import type {
   AuditLogEntry,
@@ -9,10 +8,10 @@ import type {
   RuntimeConfig,
   SubmissionRow,
 } from "@/lib/types";
-import { createJsonStore, writeFileAtomic } from "@/lib/atomic-fs";
+import { createJsonStore, resolveDataDir } from "@/lib/atomic-fs";
 import { computeAnalyticsAndLeaderboard } from "@/lib/evaluator/analytics";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR = resolveDataDir();
 const DB_PATH = path.join(DATA_DIR, "master-database.json");
 const CONFIG_PATH = path.join(DATA_DIR, "config.json");
 
@@ -153,15 +152,14 @@ export function syncAssignedEvaluatorsOnSubmission(
   return row;
 }
 
+const configJsonStore = createJsonStore<Partial<RuntimeConfig>>(
+  CONFIG_PATH,
+  () => ({}),
+  (raw) => (raw && typeof raw === "object" ? (raw as Partial<RuntimeConfig>) : {})
+);
+
 export async function readConfig(): Promise<RuntimeConfig> {
-  let fileCfg: Partial<RuntimeConfig> = {};
-  try {
-    fileCfg = JSON.parse(
-      await fs.readFile(CONFIG_PATH, "utf8")
-    ) as Partial<RuntimeConfig>;
-  } catch {
-    fileCfg = {};
-  }
+  const fileCfg = await configJsonStore.read().catch(() => ({} as Partial<RuntimeConfig>));
 
   const portNum = Number(fileCfg.smtpPort ?? process.env.SMTP_PORT ?? 465);
 
@@ -251,7 +249,7 @@ export async function writeConfig(
         ? patch.twilioFromNumber.trim()
         : current.twilioFromNumber,
   };
-  await writeFileAtomic(CONFIG_PATH, JSON.stringify(updated, null, 2));
+  await configJsonStore.write(updated);
   return toPublicConfigStatus(updated);
 }
 

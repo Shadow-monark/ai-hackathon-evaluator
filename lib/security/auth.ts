@@ -8,7 +8,7 @@ import type {
   SessionPayload,
   UserRole,
 } from "@/lib/types";
-import { createJsonStore } from "@/lib/atomic-fs";
+import { createJsonStore, resolveDataDir } from "@/lib/atomic-fs";
 import {
   hashSecret,
   signToken,
@@ -28,7 +28,7 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 8;
 const OTP_TTL_MS = 1000 * 60 * 5;
 const MAX_OTP_ATTEMPTS = 5;
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR = resolveDataDir();
 const AUTH_PATH = path.join(DATA_DIR, "auth.json");
 
 interface StoredEvaluator extends EvaluatorAccount {
@@ -760,6 +760,12 @@ export async function clearTeamPasscodesForReset(): Promise<void> {
   });
 }
 
+function resolveRequestProto(req: Request): string {
+  const forwarded = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const proto = forwarded || new URL(req.url).protocol.replace(":", "");
+  return proto.toLowerCase();
+}
+
 export async function issueSessionCookie(
   res: NextResponse,
   req: Request,
@@ -768,9 +774,7 @@ export async function issueSessionCookie(
   const store = await authJsonStore.read();
   const secret = getEffectiveSessionSecret(store);
   const token = signToken(payload, secret);
-  const proto =
-    req.headers.get("x-forwarded-proto") ??
-    new URL(req.url).protocol.replace(":", "");
+  const proto = resolveRequestProto(req);
 
   res.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -782,9 +786,7 @@ export async function issueSessionCookie(
 }
 
 export function clearSessionCookie(res: NextResponse, req: Request): void {
-  const proto =
-    req.headers.get("x-forwarded-proto") ??
-    new URL(req.url).protocol.replace(":", "");
+  const proto = resolveRequestProto(req);
   res.cookies.set(SESSION_COOKIE, "", {
     httpOnly: true,
     sameSite: "lax",

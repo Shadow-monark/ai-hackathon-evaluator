@@ -33,6 +33,7 @@ import {
   maskContact,
   normalizePhoneNumber,
 } from "@/lib/security/validate";
+import { getStorageBackendMode, resolveDataDir } from "@/lib/atomic-fs";
 import { proxy } from "@/proxy";
 
 describe("GRAVITAS Security: cryptography & signed sessions", () => {
@@ -357,5 +358,43 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
     expect(resEvalOnAdmin.headers.get("location")).toBe(
       "http://localhost:3000/evaluator"
     );
+
+    const proxiedReq = new NextRequest("http://127.0.0.1:10000/admin", {
+      headers: {
+        cookie: `hackeval_session=${studentToken}`,
+        "x-forwarded-host": "hackeval-live.onrender.com",
+        "x-forwarded-proto": "https, http",
+      },
+    });
+    const proxiedRes = proxy(proxiedReq);
+    expect(proxiedRes.status).toBe(307);
+    expect(proxiedRes.headers.get("location")).toBe(
+      "https://hackeval-live.onrender.com/"
+    );
+  });
+
+  it("supports custom data volume directories and Upstash Redis backend detection", () => {
+    const prevDir = process.env.HACKEVAL_DATA_DIR;
+    const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+    const prevTok = process.env.UPSTASH_REDIS_REST_TOKEN;
+    try {
+      delete process.env.UPSTASH_REDIS_REST_URL;
+      delete process.env.UPSTASH_REDIS_REST_TOKEN;
+      expect(getStorageBackendMode()).toBe("filesystem");
+
+      process.env.HACKEVAL_DATA_DIR = "/tmp/hackeval-volume";
+      expect(resolveDataDir()).toBe(path.resolve("/tmp/hackeval-volume"));
+
+      process.env.UPSTASH_REDIS_REST_URL = "https://example.upstash.io";
+      process.env.UPSTASH_REDIS_REST_TOKEN = "token-123";
+      expect(getStorageBackendMode()).toBe("upstash-redis");
+    } finally {
+      if (prevDir === undefined) delete process.env.HACKEVAL_DATA_DIR;
+      else process.env.HACKEVAL_DATA_DIR = prevDir;
+      if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+      else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+      if (prevTok === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+      else process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
+    }
   });
 });

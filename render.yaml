@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: ai-hackathon-evaluator
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+    # If using a paid Starter plan with a persistent disk instead of Upstash Redis:
+    # disk:
+    #   name: hackeval-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    # And set HACKEVAL_DATA_DIR=/var/data

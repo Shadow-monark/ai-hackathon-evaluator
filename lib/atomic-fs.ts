@@ -16,9 +16,74 @@ function getErrnoCode(err: unknown): string {
 }
 
 /**
+ * Resolves the persistent data directory (supports Render/Docker volume env override).
+ */
+export function resolveDataDir(): string {
+  const override = process.env.HACKEVAL_DATA_DIR?.trim() || process.env.DATA_DIR?.trim();
+  return override ? path.resolve(override) : path.join(process.cwd(), "data");
+}
+
+function getRemoteKvConfig(): { url: string; token: string } | null {
+  const url = (
+    process.env.UPSTASH_REDIS_REST_URL?.trim() ||
+    process.env.KV_REST_API_URL?.trim() ||
+    ""
+  ).replace(/\/+$/, "");
+  const token =
+    process.env.UPSTASH_REDIS_REST_TOKEN?.trim() ||
+    process.env.KV_REST_API_TOKEN?.trim() ||
+    "";
+  return url && token ? { url, token } : null;
+}
+
+export function getStorageBackendMode(): "upstash-redis" | "filesystem" {
+  return getRemoteKvConfig() ? "upstash-redis" : "filesystem";
+}
+
+function toKvKey(targetPath: string): string {
+  const base = path.basename(targetPath, ".json").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const prefix = process.env.HACKEVAL_KV_PREFIX?.trim() || "hackeval";
+  return `${prefix}:${base}`;
+}
+
+async function kvGet(key: string): Promise<string | null> {
+  const cfg = getRemoteKvConfig();
+  if (!cfg) return null;
+  const res = await fetch(`${cfg.url}/get/${encodeURIComponent(key)}`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${cfg.token}` },
+    cache: "no-store",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) {
+    throw new Error(`KV read failed (${res.status})`);
+  }
+  const data = (await res.json()) as { result?: string | null };
+  return typeof data.result === "string" ? data.result : null;
+}
+
+async function kvSet(key: string, value: string): Promise<void> {
+  const cfg = getRemoteKvConfig();
+  if (!cfg) return;
+  const res = await fetch(cfg.url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(["SET", key, value]),
+    cache: "no-store",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) {
+    throw new Error(`KV write failed (${res.status})`);
+  }
+}
+
+/**
  * Atomically writes UTF-8 content to `targetPath` with Windows transient lock retry handling.
  */
-export async function writeFileAtomic(
+async function writeFileAtomic(
   targetPath: string,
   content: string
 ): Promise<void> {
@@ -48,7 +113,7 @@ export async function writeFileAtomic(
 }
 
 /**
- * Creates a race-safe serialized JSON file store with single-flight initialization and atomic writes.
+ * Creates a race-safe JSON store supporting both local/mounted disks and Upstash/Vercel KV REST.
  */
 export function createJsonStore<T>(
   targetPath: string,
@@ -56,6 +121,7 @@ export function createJsonStore<T>(
   normalize: (raw: unknown) => T
 ) {
   let queue: Promise<unknown> = Promise.resolve();
+  const kvKey = toKvKey(targetPath);
 
   function enqueue<R>(fn: () => Promise<R>): Promise<R> {
     const next = queue.then(fn, fn);
@@ -63,15 +129,37 @@ export function createJsonStore<T>(
     return next;
   }
 
+  async function readRawString(): Promise<string | null> {
+    if (getRemoteKvConfig()) {
+      return kvGet(kvKey);
+    }
+    try {
+      return await fs.readFile(targetPath, "utf8");
+    } catch {
+      return null;
+    }
+  }
+
+  async function persistRawString(serialized: string): Promise<void> {
+    if (getRemoteKvConfig()) {
+      await kvSet(kvKey, serialized);
+      return;
+    }
+    await writeFileAtomic(targetPath, serialized);
+  }
+
   async function readOrInitUnlocked(): Promise<T> {
     try {
-      const raw = await fs.readFile(targetPath, "utf8");
-      return normalize(JSON.parse(raw));
+      const raw = await readRawString();
+      if (raw !== null) {
+        return normalize(JSON.parse(raw));
+      }
     } catch {
-      const initial = createInitial();
-      await writeFileAtomic(targetPath, JSON.stringify(initial, null, 2));
-      return initial;
+      // Fall back to fresh initial object
     }
+    const initial = createInitial();
+    await persistRawString(JSON.stringify(initial, null, 2));
+    return initial;
   }
 
   return {
@@ -79,15 +167,13 @@ export function createJsonStore<T>(
       return enqueue(() => readOrInitUnlocked());
     },
     write(value: T): Promise<void> {
-      return enqueue(() =>
-        writeFileAtomic(targetPath, JSON.stringify(value, null, 2))
-      );
+      return enqueue(() => persistRawString(JSON.stringify(value, null, 2)));
     },
     mutate<R>(mutator: (current: T) => Promise<R> | R): Promise<R> {
       return enqueue(async () => {
         const current = await readOrInitUnlocked();
         const res = await mutator(current);
-        await writeFileAtomic(targetPath, JSON.stringify(current, null, 2));
+        await persistRawString(JSON.stringify(current, null, 2));
         return res;
       });
     },

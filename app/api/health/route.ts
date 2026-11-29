@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getStorageBackendMode } from "@/lib/atomic-fs";
 import { isAdminSetupRequired, listPublicEvaluators } from "@/lib/security/auth";
 import { readConfig, readDatabase } from "@/lib/storage";
 
@@ -17,6 +18,7 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     setupRequired,
+    storageBackend: getStorageBackendMode(),
     engineStatus: cfg.geminiApiKey ? "live-gemini" : "teacher-and-deterministic",
     counts: {
       submissions: db.submissions.length,
