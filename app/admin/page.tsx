@@ -15,12 +15,19 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminPage() {
-  const [session, setupRequired] = await Promise.all([
+  const [session, setupRequired, cfg] = await Promise.all([
     getServerSession(),
     isAdminSetupRequired(),
+    readConfig(),
   ]);
 
   const storageBackend = getStorageBackendMode();
+  const otpChannels = {
+    emailReady: Boolean(cfg.smtpUser && cfg.smtpPass),
+    phoneReady: Boolean(
+      cfg.twilioAccountSid && cfg.twilioAuthToken && cfg.twilioFromNumber
+    ),
+  };
 
   if (session?.role !== "admin") {
     return (
@@ -30,14 +37,14 @@ export default async function AdminPage() {
         initialConfig={null}
         setupRequired={setupRequired}
         storageBackend={storageBackend}
+        otpChannels={otpChannels}
       />
     );
   }
 
-  const [database, evaluators, cfg] = await Promise.all([
+  const [database, evaluators] = await Promise.all([
     readDatabase(),
     listPublicEvaluators(),
-    readConfig(),
   ]);
 
   return (
@@ -47,6 +54,7 @@ export default async function AdminPage() {
       initialConfig={toPublicConfigStatus(cfg)}
       setupRequired={false}
       storageBackend={storageBackend}
+      otpChannels={otpChannels}
     />
   );
 }

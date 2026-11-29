@@ -20,6 +20,12 @@ export async function GET() {
     setupRequired,
     storageBackend: getStorageBackendMode(),
     engineStatus: cfg.geminiApiKey ? "live-gemini" : "teacher-and-deterministic",
+    otpChannels: {
+      emailReady: Boolean(cfg.smtpUser && cfg.smtpPass),
+      phoneReady: Boolean(
+        cfg.twilioAccountSid && cfg.twilioAuthToken && cfg.twilioFromNumber
+      ),
+    },
     counts: {
       submissions: db.submissions.length,
       evaluated: evaluatedCount,

@@ -34,6 +34,7 @@ import {
   normalizePhoneNumber,
 } from "@/lib/security/validate";
 import { getStorageBackendMode, resolveDataDir } from "@/lib/atomic-fs";
+import { deliverOtpCode, normalizeSmtpPassword } from "@/lib/security/otp-delivery";
 import { proxy } from "@/proxy";
 
 describe("GRAVITAS Security: cryptography & signed sessions", () => {
@@ -396,5 +397,96 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
       if (prevTok === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
       else process.env.UPSTASH_REDIS_REST_TOKEN = prevTok;
     }
+  });
+
+  it("never fakes OTP delivery success in production/Vercel when SMTP or Twilio is missing", async () => {
+    const env = process.env as Record<string, string | undefined>;
+    const prevNodeEnv = env.NODE_ENV;
+    const prevVercel = env.VERCEL;
+    const prevAllow = env.OTP_ALLOW_CONSOLE_FALLBACK;
+    const emptyCfg = {
+      geminiApiKey: "",
+      geminiModel: "gemini-2.5-flash",
+      githubToken: "",
+      browserlessToken: "",
+      n8nWebhookUrl: "",
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 465,
+      smtpUser: "",
+      smtpPass: "",
+      twilioAccountSid: "",
+      twilioAuthToken: "",
+      twilioFromNumber: "",
+    };
+
+    try {
+      env.NODE_ENV = "production";
+      delete env.VERCEL;
+      delete env.OTP_ALLOW_CONSOLE_FALLBACK;
+
+      const emailFail = await deliverOtpCode({
+        cfg: emptyCfg,
+        channel: "email",
+        destination: "student@gmail.com",
+        code: "123456",
+        role: "student",
+        subjectName: "Aarav",
+      });
+      expect(emailFail.delivered).toBe(false);
+      expect(emailFail.notConfigured).toBe(true);
+      expect(emailFail.provider).toBe("gmail-smtp");
+
+      const smsFail = await deliverOtpCode({
+        cfg: emptyCfg,
+        channel: "phone",
+        destination: "+919876543210",
+        code: "123456",
+        role: "student",
+        subjectName: "Aarav",
+      });
+      expect(smsFail.delivered).toBe(false);
+      expect(smsFail.notConfigured).toBe(true);
+      expect(smsFail.provider).toBe("twilio-sms");
+
+      // Even if OTP_ALLOW_CONSOLE_FALLBACK=true is set, Vercel runtime MUST stay fail-closed
+      env.VERCEL = "1";
+      env.OTP_ALLOW_CONSOLE_FALLBACK = "true";
+      const vercelFail = await deliverOtpCode({
+        cfg: emptyCfg,
+        channel: "email",
+        destination: "admin@gmail.com",
+        code: "654321",
+        role: "admin",
+        subjectName: "Admin",
+      });
+      expect(vercelFail.delivered).toBe(false);
+      expect(vercelFail.notConfigured).toBe(true);
+
+      // Local test opt-in works only outside Vercel
+      delete env.VERCEL;
+      const localConsoleOk = await deliverOtpCode({
+        cfg: emptyCfg,
+        channel: "email",
+        destination: "dev@gmail.com",
+        code: "654321",
+        role: "student",
+        subjectName: "Dev",
+      });
+      expect(localConsoleOk.delivered).toBe(true);
+      expect(localConsoleOk.provider).toBe("server-console");
+    } finally {
+      env.NODE_ENV = prevNodeEnv;
+      if (prevVercel === undefined) delete env.VERCEL;
+      else env.VERCEL = prevVercel;
+      if (prevAllow === undefined) delete env.OTP_ALLOW_CONSOLE_FALLBACK;
+      else env.OTP_ALLOW_CONSOLE_FALLBACK = prevAllow;
+    }
+
+    expect(
+      normalizeSmtpPassword("smtp.gmail.com", "abcd efgh ijkl mnop")
+    ).toBe("abcdefghijklmnop");
+    expect(
+      normalizeSmtpPassword("smtp.custom.org", "pass with space")
+    ).toBe("pass with space");
   });
 });

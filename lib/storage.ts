@@ -158,28 +158,56 @@ const configJsonStore = createJsonStore<Partial<RuntimeConfig>>(
   (raw) => (raw && typeof raw === "object" ? (raw as Partial<RuntimeConfig>) : {})
 );
 
+function pickNonEmpty(
+  primary: string | undefined,
+  envVal: string | undefined,
+  fallback = ""
+): string {
+  const a = primary?.trim();
+  if (a) return a;
+  const b = envVal?.trim();
+  if (b) return b;
+  return fallback;
+}
+
 export async function readConfig(): Promise<RuntimeConfig> {
   const fileCfg = await configJsonStore.read().catch(() => ({} as Partial<RuntimeConfig>));
 
-  const portNum = Number(fileCfg.smtpPort ?? process.env.SMTP_PORT ?? 465);
+  const portNum = Number(fileCfg.smtpPort || process.env.SMTP_PORT || 465);
 
   return {
-    geminiApiKey: fileCfg.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "",
-    geminiModel: fileCfg.geminiModel ?? process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
-    githubToken: fileCfg.githubToken ?? process.env.GITHUB_TOKEN ?? "",
-    browserlessToken:
-      fileCfg.browserlessToken ?? process.env.BROWSERLESS_TOKEN ?? "",
-    n8nWebhookUrl: fileCfg.n8nWebhookUrl ?? process.env.N8N_WEBHOOK_URL ?? "",
-    smtpHost: fileCfg.smtpHost ?? process.env.SMTP_HOST ?? "smtp.gmail.com",
+    geminiApiKey: pickNonEmpty(fileCfg.geminiApiKey, process.env.GEMINI_API_KEY),
+    geminiModel: pickNonEmpty(
+      fileCfg.geminiModel,
+      process.env.GEMINI_MODEL,
+      "gemini-2.5-flash"
+    ),
+    githubToken: pickNonEmpty(fileCfg.githubToken, process.env.GITHUB_TOKEN),
+    browserlessToken: pickNonEmpty(
+      fileCfg.browserlessToken,
+      process.env.BROWSERLESS_TOKEN
+    ),
+    n8nWebhookUrl: pickNonEmpty(fileCfg.n8nWebhookUrl, process.env.N8N_WEBHOOK_URL),
+    smtpHost: pickNonEmpty(
+      fileCfg.smtpHost,
+      process.env.SMTP_HOST,
+      "smtp.gmail.com"
+    ),
     smtpPort: Number.isFinite(portNum) && portNum > 0 ? portNum : 465,
-    smtpUser: fileCfg.smtpUser ?? process.env.SMTP_USER ?? "",
-    smtpPass: fileCfg.smtpPass ?? process.env.SMTP_PASS ?? "",
-    twilioAccountSid:
-      fileCfg.twilioAccountSid ?? process.env.TWILIO_ACCOUNT_SID ?? "",
-    twilioAuthToken:
-      fileCfg.twilioAuthToken ?? process.env.TWILIO_AUTH_TOKEN ?? "",
-    twilioFromNumber:
-      fileCfg.twilioFromNumber ?? process.env.TWILIO_FROM_NUMBER ?? "",
+    smtpUser: pickNonEmpty(fileCfg.smtpUser, process.env.SMTP_USER),
+    smtpPass: pickNonEmpty(fileCfg.smtpPass, process.env.SMTP_PASS),
+    twilioAccountSid: pickNonEmpty(
+      fileCfg.twilioAccountSid,
+      process.env.TWILIO_ACCOUNT_SID
+    ),
+    twilioAuthToken: pickNonEmpty(
+      fileCfg.twilioAuthToken,
+      process.env.TWILIO_AUTH_TOKEN
+    ),
+    twilioFromNumber: pickNonEmpty(
+      fileCfg.twilioFromNumber,
+      process.env.TWILIO_FROM_NUMBER
+    ),
   };
 }
 

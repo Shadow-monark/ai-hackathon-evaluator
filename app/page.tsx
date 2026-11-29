@@ -55,6 +55,12 @@ export default async function Home() {
       initialLeaderboard={toPublicLeaderboard(db)}
       submittedCount={db.submissions.length}
       hasGeminiKey={Boolean(cfg.geminiApiKey)}
+      otpChannels={{
+        emailReady: Boolean(cfg.smtpUser && cfg.smtpPass),
+        phoneReady: Boolean(
+          cfg.twilioAccountSid && cfg.twilioAuthToken && cfg.twilioFromNumber
+        ),
+      }}
       initialUnlockedTeam={
         mySubmission
           ? {

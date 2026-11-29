@@ -128,7 +128,7 @@ export async function POST(req: Request) {
     });
     return NextResponse.json(
       { ok: false, error: delivery.error || "Failed to dispatch OTP" },
-      { status: 502 }
+      { status: delivery.notConfigured ? 503 : 502 }
     );
   }
 

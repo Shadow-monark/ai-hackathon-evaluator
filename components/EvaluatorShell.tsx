@@ -16,8 +16,10 @@ import { ReportModal } from "@/components/ReportModal";
 
 export function EvaluatorShell({
   initialWorkspace,
+  otpChannels = { emailReady: false, phoneReady: false },
 }: {
   initialWorkspace: EvaluatorWorkspacePayload | null;
+  otpChannels?: { emailReady: boolean; phoneReady: boolean };
 }) {
   const [workspace, setWorkspace] = useState<EvaluatorWorkspacePayload | null>(
     initialWorkspace
@@ -190,6 +192,18 @@ export function EvaluatorShell({
                   className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
                 />
               </div>
+
+              {((channel === "email" && !otpChannels.emailReady) ||
+                (channel === "phone" && !otpChannels.phoneReady)) && (
+                <div
+                  role="status"
+                  className="rounded-2xl border border-amber-400/60 bg-amber-50/90 px-4 py-3 text-[11px] text-amber-950"
+                >
+                  {channel === "email"
+                    ? "Gmail OTP delivery is not configured yet. Admin must set SMTP_USER & SMTP_PASS."
+                    : "Twilio SMS OTP is not configured yet. Use Gmail OTP or contact Admin."}
+                </div>
+              )}
 
               <button
                 type="submit"

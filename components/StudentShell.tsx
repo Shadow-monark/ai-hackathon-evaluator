@@ -31,12 +31,14 @@ export function StudentShell({
   initialLeaderboard,
   submittedCount,
   hasGeminiKey,
+  otpChannels = { emailReady: false, phoneReady: false },
   initialUnlockedTeam,
 }: {
   initialSession: StudentSessionView | null;
   initialLeaderboard: PublicLeaderboardEntry[];
   submittedCount: number;
   hasGeminiKey: boolean;
+  otpChannels?: { emailReady: boolean; phoneReady: boolean };
   initialUnlockedTeam: UnlockedTeamData | null;
 }) {
   const [studentSession, setStudentSession] = useState<StudentSessionView | null>(
@@ -235,6 +237,18 @@ export function StudentShell({
                   className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
                 />
               </div>
+
+              {((channel === "email" && !otpChannels.emailReady) ||
+                (channel === "phone" && !otpChannels.phoneReady)) && (
+                <div
+                  role="status"
+                  className="rounded-2xl border border-amber-400/60 bg-amber-50/90 px-4 py-3 text-[11px] text-amber-950"
+                >
+                  {channel === "email"
+                    ? "Gmail OTP delivery is not configured on the server yet. Organizer must set SMTP_USER & SMTP_PASS."
+                    : "Mobile SMS OTP (Twilio) is not configured yet. Switch to Gmail OTP or contact the Organizer."}
+                </div>
+              )}
 
               <button
                 type="submit"

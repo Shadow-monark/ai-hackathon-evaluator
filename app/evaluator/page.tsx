@@ -4,7 +4,7 @@ import {
   getPublicEvaluatorById,
   getServerSession,
 } from "@/lib/security/auth";
-import { readDatabase } from "@/lib/storage";
+import { readConfig, readDatabase } from "@/lib/storage";
 import type { EvaluatorWorkspacePayload } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,13 @@ export const metadata: Metadata = {
 };
 
 export default async function EvaluatorPage() {
-  const session = await getServerSession();
+  const [session, cfg] = await Promise.all([getServerSession(), readConfig()]);
+  const otpChannels = {
+    emailReady: Boolean(cfg.smtpUser && cfg.smtpPass),
+    phoneReady: Boolean(
+      cfg.twilioAccountSid && cfg.twilioAuthToken && cfg.twilioFromNumber
+    ),
+  };
   let initialWorkspace: EvaluatorWorkspacePayload | null = null;
 
   if (session?.role === "evaluator") {
@@ -43,5 +49,10 @@ export default async function EvaluatorPage() {
     }
   }
 
-  return <EvaluatorShell initialWorkspace={initialWorkspace} />;
+  return (
+    <EvaluatorShell
+      initialWorkspace={initialWorkspace}
+      otpChannels={otpChannels}
+    />
+  );
 }

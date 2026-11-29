@@ -37,12 +37,14 @@ export function AdminShell({
   initialConfig,
   setupRequired: initialSetupRequired,
   storageBackend = "filesystem",
+  otpChannels = { emailReady: false, phoneReady: false },
 }: {
   initialDatabase: MasterDatabase | null;
   initialEvaluators: EvaluatorAccount[];
   initialConfig: PublicConfigStatus | null;
   setupRequired: boolean;
   storageBackend?: "upstash-redis" | "temporary-serverless" | "filesystem";
+  otpChannels?: { emailReady: boolean; phoneReady: boolean };
 }) {
   const [view, setView] = useState<AdminView>("overview");
   const [database, setDatabase] = useState<MasterDatabase | null>(initialDatabase);
@@ -411,6 +413,18 @@ export function AdminShell({
                 />
               </div>
 
+              {((channel === "email" && !otpChannels.emailReady) ||
+                (channel === "phone" && !otpChannels.phoneReady)) && (
+                <div
+                  role="status"
+                  className="rounded-2xl border border-amber-400/60 bg-amber-50/90 px-4 py-3 text-[11px] text-amber-950"
+                >
+                  {channel === "email"
+                    ? "Gmail SMTP is not configured yet — add SMTP_USER & SMTP_PASS (16-char Gmail App Password) in Vercel Environment Variables and redeploy to receive Admin OTP emails."
+                    : "Twilio SMS is not configured yet — switch to OTP to Gmail or configure TWILIO_* in Vercel Environment Variables."}
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={authLoading}
@@ -532,6 +546,19 @@ export function AdminShell({
             <span className="font-mono">UPSTASH_REDIS_REST_TOKEN</span>) and set{" "}
             <span className="font-mono">SESSION_SECRET</span> so accounts, OTPs,
             and submissions persist permanently across serverless instances.
+          </div>
+        )}
+        {!config.hasSmtpPass && !config.hasTwilioConfig && (
+          <div
+            role="status"
+            className="mb-4 rounded-2xl border border-amber-400/60 bg-amber-50/90 px-4 py-3 text-xs text-amber-950"
+          >
+            <strong>OTP Delivery Not Configured:</strong> Open{" "}
+            <strong>API &amp; OTP Keys</strong> to set your Gmail &amp; 16-char
+            Google App Password (or Twilio SMS), or add{" "}
+            <span className="font-mono">SMTP_USER</span> /{" "}
+            <span className="font-mono">SMTP_PASS</span> in Vercel Environment
+            Variables so login OTPs reach real inboxes.
           </div>
         )}
         {error && (

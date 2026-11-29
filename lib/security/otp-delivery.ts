@@ -7,7 +7,19 @@ export interface OtpDeliveryResult {
   delivered: boolean;
   provider: "gmail-smtp" | "twilio-sms" | "server-console";
   destinationMasked: string;
+  notConfigured?: boolean;
   error?: string;
+}
+
+export function normalizeSmtpPassword(host: string, rawPass: string): string {
+  const trimmed = rawPass.trim();
+  if (
+    host.toLowerCase().includes("gmail") &&
+    /^[a-z]{4}(\s+[a-z]{4}){3}$/i.test(trimmed)
+  ) {
+    return trimmed.replace(/\s+/g, "");
+  }
+  return trimmed;
 }
 
 function sanitizeHeader(raw: string): string {
@@ -114,8 +126,13 @@ async function runSmtpSession(params: {
     }
 
     await sendCmd("AUTH LOGIN", 3);
-    await sendCmd(Buffer.from(params.user, "utf8").toString("base64"), 3);
-    await sendCmd(Buffer.from(params.pass, "utf8").toString("base64"), 2);
+    await sendCmd(Buffer.from(params.user.trim(), "utf8").toString("base64"), 3);
+    await sendCmd(
+      Buffer.from(normalizeSmtpPassword(params.host, params.pass), "utf8").toString(
+        "base64"
+      ),
+      2
+    );
 
     if (params.mail) {
       const from = sanitizeHeader(params.user);
@@ -281,16 +298,26 @@ export async function deliverOtpCode(params: {
     }
   }
 
-  if (process.env.OTP_REQUIRE_EXTERNAL_PROVIDER === "true") {
+  const allowLocalConsoleFallback =
+    process.env.VERCEL !== "1" &&
+    process.env.OTP_REQUIRE_EXTERNAL_PROVIDER !== "true" &&
+    (process.env.OTP_ALLOW_CONSOLE_FALLBACK === "true" ||
+      process.env.NODE_ENV === "development");
+
+  if (!allowLocalConsoleFallback) {
     return {
       delivered: false,
       provider: params.channel === "email" ? "gmail-smtp" : "twilio-sms",
       destinationMasked: masked,
-      error: `OTP delivery provider (${params.channel}) is not configured`,
+      notConfigured: true,
+      error:
+        params.channel === "email"
+          ? "Gmail OTP is not configured yet. Admin must set SMTP_USER and a 16-char Gmail App Password (SMTP_PASS) in Vercel Environment Variables or Admin Settings."
+          : "SMS OTP (Twilio) is not configured yet. Please select Gmail OTP or ask Admin to configure Twilio SMS credentials.",
     };
   }
 
-  // Never exposed to HTTP clients; strictly server stdout for local setup before Gmail/Twilio keys are added
+  // Strictly for local dev / explicit offline E2E test harness — never used on Vercel or default production builds
   console.info(
     `[HackEval OTP] role=${params.role} channel=${params.channel} target=${masked} code=${params.code} (valid 5m)`
   );
