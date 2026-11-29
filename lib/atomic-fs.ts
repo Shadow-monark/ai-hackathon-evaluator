@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const TRANSIENT_FS_ERRORS = new Set(["EPERM", "EBUSY", "EACCES"]);
@@ -16,11 +17,15 @@ function getErrnoCode(err: unknown): string {
 }
 
 /**
- * Resolves the persistent data directory (supports Render/Docker volume env override).
+ * Resolves the persistent data directory (supports Render/Docker volume env and Vercel /tmp fallback).
  */
 export function resolveDataDir(): string {
   const override = process.env.HACKEVAL_DATA_DIR?.trim() || process.env.DATA_DIR?.trim();
-  return override ? path.resolve(override) : path.join(process.cwd(), "data");
+  if (override) return path.resolve(override);
+  if (process.env.VERCEL === "1" || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), "hackeval-data");
+  }
+  return path.join(process.cwd(), "data");
 }
 
 function getRemoteKvConfig(): { url: string; token: string } | null {
@@ -36,8 +41,15 @@ function getRemoteKvConfig(): { url: string; token: string } | null {
   return url && token ? { url, token } : null;
 }
 
-export function getStorageBackendMode(): "upstash-redis" | "filesystem" {
-  return getRemoteKvConfig() ? "upstash-redis" : "filesystem";
+export function getStorageBackendMode():
+  | "upstash-redis"
+  | "temporary-serverless"
+  | "filesystem" {
+  if (getRemoteKvConfig()) return "upstash-redis";
+  if (process.env.VERCEL === "1" || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return "temporary-serverless";
+  }
+  return "filesystem";
 }
 
 function toKvKey(targetPath: string): string {
