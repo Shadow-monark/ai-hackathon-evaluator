@@ -36,6 +36,18 @@ interface StoredEvaluator extends EvaluatorAccount {
   tokenVersion: number;
 }
 
+interface StoredStudent {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  passwordHash: string;
+  tokenVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+}
+
 interface StoredOtpChallenge {
   id: string;
   role: UserRole;
@@ -59,6 +71,7 @@ interface AuthStore {
   adminPasswordHash: string;
   adminTokenVersion: number;
   evaluators: StoredEvaluator[];
+  students: StoredStudent[];
   otpChallenges: Record<string, StoredOtpChallenge>;
   teamPasscodes: Record<string, { hash: string; version: number }>;
 }
@@ -73,6 +86,7 @@ function createInitialAuthStore(): AuthStore {
     adminPasswordHash: "",
     adminTokenVersion: 1,
     evaluators: [],
+    students: [],
     otpChallenges: {},
     teamPasscodes: {},
   };
@@ -99,6 +113,7 @@ function normalizeAuthStore(raw: unknown): AuthStore {
     adminTokenVersion:
       typeof parsed.adminTokenVersion === "number" ? parsed.adminTokenVersion : 1,
     evaluators: Array.isArray(parsed.evaluators) ? parsed.evaluators : [],
+    students: Array.isArray(parsed.students) ? parsed.students : [],
     otpChallenges:
       parsed.otpChallenges && typeof parsed.otpChallenges === "object"
         ? parsed.otpChallenges
@@ -454,6 +469,139 @@ export async function prepareStudentOtpChallenge(params: {
 export async function discardOtpChallenge(challengeId: string): Promise<void> {
   await authJsonStore.mutate((store) => {
     delete store.otpChallenges[challengeId];
+  });
+}
+
+export async function registerStudentAccount(params: {
+  name: string;
+  contact: string;
+  password: string;
+}): Promise<
+  | { ok: true; session: SessionPayload }
+  | { ok: false; error: string; status: number }
+> {
+  const cleanName = params.name.trim();
+  const rawContact = params.contact.trim();
+  const isEmailInput = rawContact.includes("@");
+  const email = isEmailInput ? rawContact.toLowerCase() : "";
+  const phone = isEmailInput ? "" : normalizePhoneNumber(rawContact);
+
+  if (!cleanName || cleanName.length < 2) {
+    return { ok: false, error: "Full name must be at least 2 characters", status: 400 };
+  }
+  if (isEmailInput && !isValidEmail(email)) {
+    return { ok: false, error: "Enter a valid Gmail or email address", status: 422 };
+  }
+  if (!isEmailInput && !isValidPhoneNumber(phone)) {
+    return {
+      ok: false,
+      error: "Enter a valid Gmail or mobile number with country code (e.g. +919876543210)",
+      status: 422,
+    };
+  }
+  if (params.password.length < 6) {
+    return {
+      ok: false,
+      error: "Password must be at least 6 characters",
+      status: 400,
+    };
+  }
+
+  const verifiedContact = email || phone;
+  const studentId = `stu:${verifiedContact}`;
+
+  return authJsonStore.mutate((store) => {
+    const duplicate = store.students.some(
+      (s) =>
+        (email && s.email === email) ||
+        (phone && s.phone && normalizePhoneNumber(s.phone) === phone)
+    );
+    if (duplicate) {
+      return {
+        ok: false as const,
+        error: "Account already exists for this Email/Phone. Please use Sign In instead.",
+        status: 409,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const record: StoredStudent = {
+      id: studentId,
+      name: cleanName,
+      email,
+      phone,
+      passwordHash: hashSecret(params.password),
+      tokenVersion: 1,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastLoginAt: nowIso,
+    };
+    store.students.push(record);
+
+    const nowMs = Date.now();
+    return {
+      ok: true as const,
+      session: {
+        sub: record.id,
+        role: "student" as const,
+        name: record.name,
+        verifiedContact,
+        tokenVersion: record.tokenVersion,
+        iat: nowMs,
+        exp: nowMs + SESSION_TTL_MS,
+      },
+    };
+  });
+}
+
+export async function authenticateStudentPassword(params: {
+  contact: string;
+  password: string;
+}): Promise<
+  | { ok: true; session: SessionPayload }
+  | { ok: false; error: string; status: number }
+> {
+  const raw = params.contact.trim();
+  const lower = raw.toLowerCase();
+  const phoneNorm = normalizePhoneNumber(raw);
+
+  if (!raw || !params.password) {
+    return {
+      ok: false,
+      error: "Email or Mobile Number and Password are required",
+      status: 400,
+    };
+  }
+
+  return authJsonStore.mutate((store) => {
+    const stu = store.students.find(
+      (s) =>
+        (s.email && s.email === lower) ||
+        (s.phone && normalizePhoneNumber(s.phone) === phoneNorm)
+    );
+    if (!stu || !verifySecret(params.password, stu.passwordHash)) {
+      return {
+        ok: false as const,
+        error: "Invalid Email/Phone or Password (first-time users: please Sign Up first)",
+        status: 401,
+      };
+    }
+    const nowIso = new Date().toISOString();
+    stu.lastLoginAt = nowIso;
+    stu.updatedAt = nowIso;
+    const nowMs = Date.now();
+    return {
+      ok: true as const,
+      session: {
+        sub: stu.id,
+        role: "student" as const,
+        name: stu.name,
+        verifiedContact: stu.email || stu.phone,
+        tokenVersion: stu.tokenVersion,
+        iat: nowMs,
+        exp: nowMs + SESSION_TTL_MS,
+      },
+    };
   });
 }
 
@@ -822,6 +970,8 @@ async function validateSessionToken(
 
   if (payload.role === "student") {
     if (!payload.sub.startsWith("stu:") || !payload.verifiedContact) return null;
+    const regStudent = store.students.find((s) => s.id === payload.sub);
+    if (regStudent && payload.tokenVersion !== regStudent.tokenVersion) return null;
     return payload;
   }
 

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import {
+  authenticateStudentPassword,
   discardOtpChallenge,
+  issueSessionCookie,
   prepareAdminOtpChallenge,
   prepareEvaluatorOtpChallenge,
   prepareStudentOtpChallenge,
@@ -46,6 +48,7 @@ export async function POST(req: Request) {
 
   const parsed = await parseJsonBody<{
     role?: string;
+    mode?: string;
     channel?: string;
     identifier?: string;
     contact?: string;
@@ -63,6 +66,50 @@ export async function POST(req: Request) {
         : "student";
   const channel: OtpChannel = body.channel === "phone" ? "phone" : "email";
   const password = String(body.password ?? "");
+
+  if (role === "student" && body.mode === "password") {
+    const contactInput = sanitizeText(body.contact ?? body.identifier, 160);
+    const pwRes = await authenticateStudentPassword({
+      contact: contactInput,
+      password,
+    });
+    if (!pwRes.ok) {
+      await recordAuditEvent({
+        actorRole: "anonymous",
+        actorId: contactInput || ip,
+        action: "LOGIN_FAILED",
+        target: "student",
+        outcome: "denied",
+        detail: pwRes.error,
+      });
+      return NextResponse.json(
+        { ok: false, error: pwRes.error },
+        { status: pwRes.status }
+      );
+    }
+
+    await recordAuditEvent({
+      actorRole: "student",
+      actorId: pwRes.session.verifiedContact || pwRes.session.sub,
+      action: "LOGIN_PASSWORD",
+      target: "student",
+      outcome: "success",
+      detail: `Password Sign In for ${pwRes.session.name}`,
+    });
+
+    const res = NextResponse.json({
+      ok: true,
+      step: "authenticated",
+      session: {
+        id: pwRes.session.sub,
+        role: pwRes.session.role,
+        name: pwRes.session.name,
+        verifiedContact: pwRes.session.verifiedContact,
+      },
+    });
+    await issueSessionCookie(res, req, pwRes.session);
+    return res;
+  }
 
   let prep:
     | {

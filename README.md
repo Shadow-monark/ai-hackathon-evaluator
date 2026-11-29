@@ -38,10 +38,14 @@
 ## Platform Modules & Key Functions
 
 ### 1. Student Portal (`/`)
-- **OTP-Verified Sign-In:** Quick Gmail or mobile OTP entry before submitting or checking scores.
+- **First-Time Sign Up, Password Sign In & Optional OTP:** New students create an account in seconds with Full Name, Gmail/Mobile, and Password (or sign in via 6-digit OTP when email/SMS is enabled).
 - **Guided Project Submission:** Collects team details, problem statement, GitHub repository link, live project URL, and frontend/backend build notes.
 - **Private Scorecard Tracker:** Teams unlock their scorecard using their Team ID and PIN to track progress, read faculty feedback, update entries before final review, or print reports.
 - **Live Standings:** Public ranked leaderboard without exposing private notes or internal records.
+
+### Why Both Automated AI & Teacher Evaluators?
+- **Automated Verification + Optional AI** saves time by verifying GitHub repos, live demo URLs, and running an initial rubric check—and automatically flags low-confidence or unconfigured runs as **Review Required** instead of guessing scores.
+- **Teacher Evaluators make the final academic decision:** Faculty judge real live demos, UX quality, and originality, write personalized feedback, and their score always takes priority over automated scores on the final leaderboard.
 
 ### 2. Teacher Evaluator Desk (`/evaluator`)
 - **Focused Workspace:** Dedicated portal displaying only the teams assigned to the signed-in faculty member.

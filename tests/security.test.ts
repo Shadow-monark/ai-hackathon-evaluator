@@ -10,8 +10,10 @@ import {
   verifyToken,
 } from "@/lib/security/crypto";
 import {
+  authenticateStudentPassword,
   prepareAdminOtpChallenge,
   prepareStudentOtpChallenge,
+  registerStudentAccount,
   setupInitialAdmin,
   verifyOtpChallenge,
 } from "@/lib/security/auth";
@@ -488,5 +490,42 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
     expect(
       normalizeSmtpPassword("smtp.custom.org", "pass with space")
     ).toBe("pass with space");
+  });
+
+  it("registers first-time student accounts, blocks duplicates, and authenticates passwords securely", async () => {
+    const reg = await registerStudentAccount({
+      name: "Kabir Verma",
+      contact: "kabir@gmail.com",
+      password: "StudentPass#1",
+    });
+    expect(reg.ok).toBe(true);
+    if (reg.ok) {
+      expect(reg.session.role).toBe("student");
+      expect(reg.session.verifiedContact).toBe("kabir@gmail.com");
+    }
+
+    const dup = await registerStudentAccount({
+      name: "Kabir Duplicate",
+      contact: "KABIR@gmail.com",
+      password: "AnotherPass#2",
+    });
+    expect(dup.ok).toBe(false);
+    if (!dup.ok) expect(dup.status).toBe(409);
+
+    const badPw = await authenticateStudentPassword({
+      contact: "kabir@gmail.com",
+      password: "WrongPassword",
+    });
+    expect(badPw.ok).toBe(false);
+    if (!badPw.ok) expect(badPw.status).toBe(401);
+
+    const goodPw = await authenticateStudentPassword({
+      contact: "kabir@gmail.com",
+      password: "StudentPass#1",
+    });
+    expect(goodPw.ok).toBe(true);
+    if (goodPw.ok) {
+      expect(goodPw.session.sub).toBe("stu:kabir@gmail.com");
+    }
   });
 });
