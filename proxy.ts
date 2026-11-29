@@ -35,25 +35,22 @@ function buildPublicUrl(request: NextRequest, targetPath: string): URL {
 }
 
 /**
- * Next.js 16 edge gate: isolates students from staff portals (/admin, /evaluator) and protected APIs.
+ * Next.js 16 edge gate: isolates students from the Admin portal (/admin) and protected APIs.
  * Full cryptographic HMAC + live AuthStore validation runs inside every route handler & SSR page.
  */
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const role = decodeSessionRole(request.cookies.get(SESSION_COOKIE)?.value);
 
-  // Never let an authenticated student navigate into Admin or Teacher staff portals
-  if (pathname.startsWith("/admin") || pathname.startsWith("/evaluator")) {
+  // Never let a student navigate into the Admin portal
+  if (pathname.startsWith("/admin")) {
     if (role === "student") {
       return NextResponse.redirect(buildPublicUrl(request, "/"));
-    }
-    if (pathname.startsWith("/admin") && role === "evaluator") {
-      return NextResponse.redirect(buildPublicUrl(request, "/evaluator"));
     }
     return NextResponse.next();
   }
 
-  // Block unauthenticated or non-authorized role API calls early before reaching handlers
+  // Block unauthenticated or non-admin API calls early before reaching handlers
   if (
     pathname.startsWith("/api/admin") ||
     pathname === "/api/database" ||
@@ -75,30 +72,13 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  if (pathname.startsWith("/api/evaluator")) {
-    if (!role) {
-      return NextResponse.json(
-        { ok: false, error: "Authentication required" },
-        { status: 401 }
-      );
-    }
-    if (role !== "evaluator") {
-      return NextResponse.json(
-        { ok: false, error: "Forbidden: Evaluator access only" },
-        { status: 403 }
-      );
-    }
-  }
-
   return NextResponse.next();
 }
 
 export const config = {
   matcher: [
     "/admin/:path*",
-    "/evaluator/:path*",
     "/api/admin/:path*",
-    "/api/evaluator/:path*",
     "/api/database",
     "/api/config/:path*",
     "/api/workflow/:path*",

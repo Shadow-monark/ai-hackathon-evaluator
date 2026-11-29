@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 import { getStorageBackendMode } from "@/lib/atomic-fs";
-import { isAdminSetupRequired, listPublicEvaluators } from "@/lib/security/auth";
+import { isAdminSetupRequired } from "@/lib/security/auth";
 import { readConfig, readDatabase } from "@/lib/storage";
 
 export async function GET() {
-  const [db, cfg, evaluators, setupRequired] = await Promise.all([
+  const [db, cfg, setupRequired] = await Promise.all([
     readDatabase(),
     readConfig(),
-    listPublicEvaluators(),
     isAdminSetupRequired(),
   ]);
 
@@ -19,9 +18,9 @@ export async function GET() {
     ok: true,
     setupRequired,
     storageBackend: getStorageBackendMode(),
-    engineStatus: cfg.geminiApiKey ? "live-gemini" : "teacher-and-deterministic",
+    engineStatus: cfg.geminiApiKey ? "live-gemini" : "deterministic",
     otpChannels: {
-      emailReady: Boolean(cfg.smtpUser && cfg.smtpPass),
+      emailReady: Boolean(cfg.agentmailApiKey || (cfg.smtpUser && cfg.smtpPass)),
       phoneReady: Boolean(
         cfg.twilioAccountSid && cfg.twilioAuthToken && cfg.twilioFromNumber
       ),
@@ -29,8 +28,6 @@ export async function GET() {
     counts: {
       submissions: db.submissions.length,
       evaluated: evaluatedCount,
-      evaluators: evaluators.filter((e) => e.active).length,
-      assignments: db.assignments.length,
     },
   });
 }

@@ -1,11 +1,8 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import Link from "next/link";
 import {
-  Activity,
   Award,
-  ClipboardCheck,
   Database,
   KeyRound,
   Layers,
@@ -20,7 +17,6 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type {
-  EvaluatorAccount,
   MasterDatabase,
   OtpChannel,
   PublicConfigStatus,
@@ -33,14 +29,12 @@ import { WorkflowConfigModal } from "@/components/WorkflowConfigModal";
 
 export function AdminShell({
   initialDatabase,
-  initialEvaluators,
   initialConfig,
   setupRequired: initialSetupRequired,
   storageBackend = "filesystem",
   otpChannels = { emailReady: false, phoneReady: false },
 }: {
   initialDatabase: MasterDatabase | null;
-  initialEvaluators: EvaluatorAccount[];
   initialConfig: PublicConfigStatus | null;
   setupRequired: boolean;
   storageBackend?: "upstash-redis" | "temporary-serverless" | "filesystem";
@@ -48,7 +42,6 @@ export function AdminShell({
 }) {
   const [view, setView] = useState<AdminView>("overview");
   const [database, setDatabase] = useState<MasterDatabase | null>(initialDatabase);
-  const [evaluators, setEvaluators] = useState<EvaluatorAccount[]>(initialEvaluators);
   const [config, setConfig] = useState<PublicConfigStatus | null>(initialConfig);
   const [latestRun, setLatestRun] = useState<WorkflowRunLog | null>(
     initialDatabase?.runLogs[0] ?? null
@@ -81,14 +74,12 @@ export function AdminShell({
       const data = (await res.json()) as {
         ok?: boolean;
         database?: MasterDatabase;
-        evaluators?: EvaluatorAccount[];
         config?: PublicConfigStatus;
       };
       if (!res.ok || !data.database || !data.config) {
         throw new Error("Failed to load hackathon database");
       }
       setDatabase(data.database);
-      if (data.evaluators) setEvaluators(data.evaluators);
       setConfig(data.config);
       if (data.database.runLogs.length > 0) {
         setLatestRun(data.database.runLogs[0]);
@@ -175,7 +166,6 @@ export function AdminShell({
     await fetch("/api/auth/logout", { method: "POST" });
     setDatabase(null);
     setConfig(null);
-    setEvaluators([]);
     setPassword("");
     setChallenge(null);
   }
@@ -218,11 +208,9 @@ export function AdminShell({
       const data = (await res.json()) as {
         ok?: boolean;
         database?: MasterDatabase;
-        evaluators?: EvaluatorAccount[];
         config?: PublicConfigStatus;
       };
       if (data.database) setDatabase(data.database);
-      if (data.evaluators) setEvaluators(data.evaluators);
       if (data.config) setConfig(data.config);
       setLatestRun(null);
     } finally {
@@ -468,7 +456,7 @@ export function AdminShell({
                 HackEval Admin Studio
               </h1>
               <p className="text-[11px] text-slate-500">
-                Monitoring, Dispatch & Pipeline Control
+                Verification, AI Scoring &amp; Pipeline Control
               </p>
             </div>
           </div>
@@ -480,11 +468,11 @@ export function AdminShell({
             {(
               [
                 ["overview", "Overview", LayoutGrid],
-                ["monitoring", "Monitor & Assign", Activity],
                 ["submissions", "Submissions", Database],
-                ["facultyReview", "Faculty Review", ShieldAlert],
+                ["facultyReview", "Admin Review", ShieldAlert],
                 ["leaderboard", "Leaderboard", Award],
                 ["aiDetails", "AI & CLEAR", Layers],
+                ["audit", "Audit Log", ShieldCheck],
               ] as const
             ).map(([id, label, Icon]) => {
               const active = view === id;
@@ -515,13 +503,6 @@ export function AdminShell({
               <Settings2 className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
               API & OTP Keys
             </button>
-            <Link
-              href="/evaluator"
-              className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-white/60"
-            >
-              <ClipboardCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-              Evaluator Desk
-            </Link>
             <button
               type="button"
               onClick={() => void handleLogout()}
@@ -548,16 +529,15 @@ export function AdminShell({
             and submissions persist permanently across serverless instances.
           </div>
         )}
-        {!config.hasSmtpPass && !config.hasTwilioConfig && (
+        {!config.hasAgentmailKey && !config.hasSmtpPass && !config.hasTwilioConfig && (
           <div
             role="status"
             className="mb-4 rounded-2xl border border-amber-400/60 bg-amber-50/90 px-4 py-3 text-xs text-amber-950"
           >
             <strong>OTP Delivery Not Configured:</strong> Open{" "}
-            <strong>API &amp; OTP Keys</strong> to set your Gmail &amp; 16-char
-            Google App Password (or Twilio SMS), or add{" "}
-            <span className="font-mono">SMTP_USER</span> /{" "}
-            <span className="font-mono">SMTP_PASS</span> in Vercel Environment
+            <strong>API &amp; OTP Keys</strong> to connect <strong>AgentMail</strong>{" "}
+            (or Gmail SMTP / Twilio SMS), or add{" "}
+            <span className="font-mono">AGENTMAIL_API_KEY</span> in Vercel Environment
             Variables so login OTPs reach real inboxes.
           </div>
         )}
@@ -573,13 +553,8 @@ export function AdminShell({
         <AdminConsole
           view={view}
           database={database}
-          evaluators={evaluators}
           latestRun={latestRun}
           onRefresh={loadDatabase}
-          onDatabaseUpdated={(db, evs) => {
-            setDatabase(db);
-            if (evs) setEvaluators(evs);
-          }}
           onRunBatch={handleRunBatch}
           onClearDatabase={handleClearDatabase}
           onOpenReport={(teamId) => setReportTeamId(teamId)}

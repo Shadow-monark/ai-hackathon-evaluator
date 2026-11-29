@@ -3,7 +3,6 @@ import path from "node:path";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type {
-  EvaluatorAccount,
   OtpChannel,
   SessionPayload,
   UserRole,
@@ -30,11 +29,6 @@ const MAX_OTP_ATTEMPTS = 5;
 
 const DATA_DIR = resolveDataDir();
 const AUTH_PATH = path.join(DATA_DIR, "auth.json");
-
-interface StoredEvaluator extends EvaluatorAccount {
-  passcodeHash: string;
-  tokenVersion: number;
-}
 
 interface StoredStudent {
   id: string;
@@ -70,7 +64,6 @@ interface AuthStore {
   adminPhone: string;
   adminPasswordHash: string;
   adminTokenVersion: number;
-  evaluators: StoredEvaluator[];
   students: StoredStudent[];
   otpChallenges: Record<string, StoredOtpChallenge>;
   teamPasscodes: Record<string, { hash: string; version: number }>;
@@ -85,7 +78,6 @@ function createInitialAuthStore(): AuthStore {
     adminPhone: "",
     adminPasswordHash: "",
     adminTokenVersion: 1,
-    evaluators: [],
     students: [],
     otpChallenges: {},
     teamPasscodes: {},
@@ -112,7 +104,6 @@ function normalizeAuthStore(raw: unknown): AuthStore {
       typeof parsed.adminPasswordHash === "string" ? parsed.adminPasswordHash : "",
     adminTokenVersion:
       typeof parsed.adminTokenVersion === "number" ? parsed.adminTokenVersion : 1,
-    evaluators: Array.isArray(parsed.evaluators) ? parsed.evaluators : [],
     students: Array.isArray(parsed.students) ? parsed.students : [],
     otpChallenges:
       parsed.otpChallenges && typeof parsed.otpChallenges === "object"
@@ -142,21 +133,6 @@ function pruneExpiredOtps(store: AuthStore, now: number): void {
       delete store.otpChallenges[id];
     }
   }
-}
-
-function toPublicEvaluator(ev: StoredEvaluator): EvaluatorAccount {
-  return {
-    id: ev.id,
-    name: ev.name,
-    email: ev.email,
-    phone: ev.phone ?? "",
-    department: ev.department,
-    specialty: ev.specialty,
-    active: ev.active,
-    createdAt: ev.createdAt,
-    updatedAt: ev.updatedAt,
-    lastLoginAt: ev.lastLoginAt,
-  };
 }
 
 export async function isAdminSetupRequired(): Promise<boolean> {
@@ -327,85 +303,6 @@ export async function prepareAdminOtpChallenge(params: {
       channel: params.channel,
       destination,
       subjectName: store.adminName || "Super Admin",
-    };
-  });
-}
-
-export async function prepareEvaluatorOtpChallenge(params: {
-  identifier: string;
-  passcode: string;
-  channel: OtpChannel;
-}): Promise<
-  | {
-      ok: true;
-      challengeId: string;
-      code: string;
-      channel: OtpChannel;
-      destination: string;
-      subjectId: string;
-      subjectName: string;
-    }
-  | { ok: false; error: string; status: number }
-> {
-  const rawNeedle = params.identifier.trim();
-  const needle = rawNeedle.toLowerCase();
-  const phoneNeedle = normalizePhoneNumber(rawNeedle);
-
-  if (!needle || !params.passcode) {
-    return {
-      ok: false,
-      error: "Evaluator ID/Email/Phone and passcode are required",
-      status: 400,
-    };
-  }
-
-  return authJsonStore.mutate((store) => {
-    const ev = store.evaluators.find(
-      (e) =>
-        e.id.toLowerCase() === needle ||
-        e.email.toLowerCase() === needle ||
-        (e.phone && normalizePhoneNumber(e.phone) === phoneNeedle)
-    );
-    if (!ev || !verifySecret(params.passcode, ev.passcodeHash)) {
-      return { ok: false as const, error: "Invalid evaluator credentials", status: 401 };
-    }
-    if (!ev.active) {
-      return {
-        ok: false as const,
-        error: "Evaluator account is deactivated by Admin",
-        status: 403,
-      };
-    }
-
-    const destination =
-      params.channel === "email"
-        ? ev.email.toLowerCase()
-        : normalizePhoneNumber(ev.phone);
-    if (!destination) {
-      return {
-        ok: false as const,
-        error: `No ${params.channel === "email" ? "Email" : "Phone Number"} registered on this evaluator profile`,
-        status: 400,
-      };
-    }
-
-    const { challengeId, code } = createOtpChallengeInStore(store, {
-      role: "evaluator",
-      subjectId: ev.id,
-      subjectName: ev.name,
-      channel: params.channel,
-      destination,
-      tokenVersion: ev.tokenVersion,
-    });
-
-    return {
-      ok: true as const,
-      challengeId,
-      code,
-      channel: params.channel,
-      destination,
-      subjectId: ev.id,
-      subjectName: ev.name,
     };
   });
 }
@@ -613,7 +510,6 @@ export async function verifyOtpChallenge(params: {
   | {
       ok: true;
       session: SessionPayload;
-      evaluator?: EvaluatorAccount;
     }
   | { ok: false; error: string; status: number }
 > {
@@ -667,25 +563,8 @@ export async function verifyOtpChallenge(params: {
     // Consume single-use challenge immediately
     delete store.otpChallenges[id];
 
-    let evaluatorProfile: EvaluatorAccount | undefined;
-    if (ch.role === "evaluator") {
-      const evIdx = store.evaluators.findIndex((e) => e.id === ch.subjectId);
-      if (evIdx === -1 || !store.evaluators[evIdx].active) {
-        return {
-          ok: false as const,
-          error: "Evaluator account inactive or removed",
-          status: 403,
-        };
-      }
-      const nowIso = new Date().toISOString();
-      store.evaluators[evIdx].lastLoginAt = nowIso;
-      store.evaluators[evIdx].updatedAt = nowIso;
-      evaluatorProfile = toPublicEvaluator(store.evaluators[evIdx]);
-    }
-
     return {
       ok: true as const,
-      evaluator: evaluatorProfile,
       session: {
         sub: ch.subjectId,
         role: ch.role,
@@ -696,143 +575,6 @@ export async function verifyOtpChallenge(params: {
         exp: now + SESSION_TTL_MS,
       },
     };
-  });
-}
-
-export async function listPublicEvaluators(): Promise<EvaluatorAccount[]> {
-  const store = await authJsonStore.read();
-  return store.evaluators.map(toPublicEvaluator);
-}
-
-export async function getPublicEvaluatorById(
-  evaluatorId: string
-): Promise<EvaluatorAccount | null> {
-  const store = await authJsonStore.read();
-  const ev = store.evaluators.find((e) => e.id === evaluatorId);
-  return ev ? toPublicEvaluator(ev) : null;
-}
-
-export async function createEvaluatorAccount(params: {
-  id: string;
-  name: string;
-  email: string;
-  phone: string;
-  department: string;
-  specialty: string;
-  passcode: string;
-}): Promise<
-  { ok: true; evaluator: EvaluatorAccount } | { ok: false; error: string; status: number }
-> {
-  if (params.passcode.length < 6) {
-    return {
-      ok: false,
-      error: "Evaluator passcode must be at least 6 characters",
-      status: 400,
-    };
-  }
-  const cleanPhone = normalizePhoneNumber(params.phone);
-  if (cleanPhone && !isValidPhoneNumber(cleanPhone)) {
-    return {
-      ok: false,
-      error: "Invalid Phone Number (digits with country code)",
-      status: 400,
-    };
-  }
-
-  return authJsonStore.mutate((store) => {
-    const exists = store.evaluators.some(
-      (e) =>
-        e.id.toLowerCase() === params.id.toLowerCase() ||
-        e.email.toLowerCase() === params.email.toLowerCase() ||
-        (cleanPhone && e.phone && normalizePhoneNumber(e.phone) === cleanPhone)
-    );
-    if (exists) {
-      return {
-        ok: false as const,
-        error: "An evaluator with that ID, email, or phone already exists",
-        status: 409,
-      };
-    }
-
-    const now = new Date().toISOString();
-    const record: StoredEvaluator = {
-      id: params.id,
-      name: params.name,
-      email: params.email,
-      phone: cleanPhone,
-      department: params.department,
-      specialty: params.specialty,
-      active: true,
-      passcodeHash: hashSecret(params.passcode),
-      tokenVersion: 1,
-      createdAt: now,
-      updatedAt: now,
-    };
-    store.evaluators.push(record);
-    return { ok: true as const, evaluator: toPublicEvaluator(record) };
-  });
-}
-
-export async function updateEvaluatorAccount(params: {
-  id: string;
-  active?: boolean;
-  name?: string;
-  phone?: string;
-  department?: string;
-  specialty?: string;
-  newPasscode?: string;
-}): Promise<
-  { ok: true; evaluator: EvaluatorAccount } | { ok: false; error: string; status: number }
-> {
-  return authJsonStore.mutate((store) => {
-    const idx = store.evaluators.findIndex((e) => e.id === params.id);
-    if (idx === -1) {
-      return { ok: false as const, error: "Evaluator not found", status: 404 };
-    }
-    const cur = store.evaluators[idx];
-    let tokenVersion = cur.tokenVersion;
-    let passcodeHash = cur.passcodeHash;
-
-    if (params.newPasscode !== undefined && params.newPasscode.length > 0) {
-      if (params.newPasscode.length < 6) {
-        return {
-          ok: false as const,
-          error: "New passcode must be at least 6 characters",
-          status: 400,
-        };
-      }
-      passcodeHash = hashSecret(params.newPasscode);
-      tokenVersion += 1;
-    }
-
-    if (params.active === false && cur.active) {
-      tokenVersion += 1;
-    }
-
-    const updated: StoredEvaluator = {
-      ...cur,
-      name: params.name !== undefined ? params.name : cur.name,
-      phone:
-        params.phone !== undefined ? normalizePhoneNumber(params.phone) : cur.phone,
-      department:
-        params.department !== undefined ? params.department : cur.department,
-      specialty:
-        params.specialty !== undefined ? params.specialty : cur.specialty,
-      active: params.active !== undefined ? params.active : cur.active,
-      passcodeHash,
-      tokenVersion,
-      updatedAt: new Date().toISOString(),
-    };
-    store.evaluators[idx] = updated;
-    return { ok: true as const, evaluator: toPublicEvaluator(updated) };
-  });
-}
-
-export async function deleteEvaluatorAccount(id: string): Promise<boolean> {
-  return authJsonStore.mutate((store) => {
-    const before = store.evaluators.length;
-    store.evaluators = store.evaluators.filter((e) => e.id !== id);
-    return store.evaluators.length < before;
   });
 }
 
@@ -958,13 +700,6 @@ async function validateSessionToken(
   if (payload.role === "admin") {
     if (payload.sub !== "admin") return null;
     if (payload.tokenVersion !== (store.adminTokenVersion || 1)) return null;
-    return payload;
-  }
-
-  if (payload.role === "evaluator") {
-    const ev = store.evaluators.find((e) => e.id === payload.sub);
-    if (!ev || !ev.active) return null;
-    if (payload.tokenVersion !== ev.tokenVersion) return null;
     return payload;
   }
 

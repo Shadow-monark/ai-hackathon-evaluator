@@ -19,11 +19,9 @@ import {
   ShieldAlert,
   Terminal,
   Trash2,
-  UserCheck,
 } from "lucide-react";
 import type {
   ClearBreakdown,
-  EvaluatorAccount,
   MasterDatabase,
   WorkflowRunLog,
 } from "@/lib/types";
@@ -32,24 +30,21 @@ import {
   isSafeHttpUrlString,
   parseJsonSafe,
 } from "@/lib/security/validate";
-import { AdminMonitoringPanel } from "@/components/AdminMonitoringPanel";
 import { StatusPill } from "@/components/StatusPill";
 
 export type AdminView =
   | "overview"
-  | "monitoring"
   | "submissions"
   | "facultyReview"
   | "leaderboard"
-  | "aiDetails";
+  | "aiDetails"
+  | "audit";
 
 interface AdminConsoleProps {
   view: AdminView;
   database: MasterDatabase;
-  evaluators: EvaluatorAccount[];
   latestRun: WorkflowRunLog | null;
   onRefresh: () => Promise<void>;
-  onDatabaseUpdated: (db: MasterDatabase, evs?: EvaluatorAccount[]) => void;
   onRunBatch: (teamId?: string) => Promise<void>;
   onClearDatabase: () => Promise<void>;
   onOpenReport: (teamId: string) => void;
@@ -59,10 +54,8 @@ interface AdminConsoleProps {
 export function AdminConsole({
   view,
   database,
-  evaluators,
   latestRun,
   onRefresh,
-  onDatabaseUpdated,
   onRunBatch,
   onClearDatabase,
   onOpenReport,
@@ -213,7 +206,7 @@ export function AdminConsole({
                   onClick={() => {
                     if (
                       window.confirm(
-                        "Clear all stored submissions, assignments, and evaluations to start a fresh hackathon?"
+                        "Clear all stored submissions, evaluations, and reports to start a fresh hackathon?"
                       )
                     ) {
                       void onClearDatabase();
@@ -233,7 +226,11 @@ export function AdminConsole({
                 ["Evaluated", latestAnalytics?.Total_Evaluated ?? 0, "text-emerald-700"],
                 ["Pending", latestAnalytics?.Total_Pending ?? 0, "text-sky-700"],
                 ["Review / Inc", latestAnalytics?.Total_Review_Required ?? 0, "text-amber-700"],
-                ["Active Teachers", evaluators.filter((e) => e.active).length, "text-indigo-700"],
+                [
+                  "Avg CLEAR",
+                  latestAnalytics ? `${latestAnalytics.Avg_Combined_CLEAR}/50` : "0",
+                  "text-indigo-700",
+                ],
                 [
                   "Avg Score",
                   latestAnalytics ? `${latestAnalytics.Avg_Total_Score}` : "0",
@@ -308,14 +305,6 @@ export function AdminConsole({
         </div>
       )}
 
-      {view === "monitoring" && (
-        <AdminMonitoringPanel
-          database={database}
-          evaluators={evaluators}
-          onDataChanged={onDatabaseUpdated}
-        />
-      )}
-
       {view === "submissions" && (
         <section className="glass-widget space-y-5 rounded-[32px] p-6 sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -325,7 +314,7 @@ export function AdminConsole({
                 Submissions ({filteredSubmissions.length})
               </h2>
               <p className="mt-0.5 text-xs text-slate-600">
-                Inspect submissions, teacher assignments, and trigger verification anytime.
+                Inspect team repositories, live URLs, and trigger AI verification anytime.
               </p>
             </div>
 
@@ -356,9 +345,6 @@ export function AdminConsole({
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
               {filteredSubmissions.map((row) => {
-                const assigns = database.assignments.filter(
-                  (a) => a.teamId === row.Team_ID
-                );
                 return (
                   <div
                     key={row.Team_ID}
@@ -407,15 +393,6 @@ export function AdminConsole({
                             <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
                           </a>
                         )}
-                        {assigns.map((a) => (
-                          <span
-                            key={a.id}
-                            className="glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium text-indigo-800"
-                          >
-                            <UserCheck className="h-3 w-3" aria-hidden="true" />
-                            {a.evaluatorName} ({a.status})
-                          </span>
-                        ))}
                       </div>
 
                       {row.QA_Issues && (
@@ -497,7 +474,7 @@ export function AdminConsole({
           <div>
             <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
               <ShieldAlert className="h-5 w-5 text-amber-600" aria-hidden="true" />
-              Faculty Review Queue ({database.facultyReview.length})
+              Admin Review Queue ({database.facultyReview.length})
             </h2>
             <p className="mt-0.5 text-xs text-slate-600">
               Admin final score overrides sync directly to Submissions and Leaderboard.
@@ -506,7 +483,7 @@ export function AdminConsole({
 
           {database.facultyReview.length === 0 ? (
             <div className="glass-subwidget rounded-2xl p-10 text-center text-sm text-slate-500">
-              No submissions currently in the Faculty Review queue.
+              No submissions currently in the Admin Review queue.
             </div>
           ) : (
             <div className="space-y-4">
@@ -519,7 +496,7 @@ export function AdminConsole({
                       : String(item.AI_Total_Score);
                 const edit = reviewEdits[item.Team_ID] ?? {
                   score: defaultScore,
-                  reviewer: item.Reviewer || "Faculty Chair",
+                  reviewer: item.Reviewer || "Hackathon Admin",
                   comments: item.Faculty_Comments || "",
                 };
                 return (
@@ -636,7 +613,7 @@ export function AdminConsole({
                   Live Hackathon Leaderboard
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  Ranked by Final Score (Teacher/Faculty Adjusted overrides AI score), then Prompt & CLEAR.
+                  Ranked by Final Score (Admin Adjusted overrides AI score), then Prompt & CLEAR.
                 </p>
               </div>
               <button
@@ -810,6 +787,71 @@ export function AdminConsole({
             )}
           </section>
         </div>
+      )}
+
+      {view === "audit" && (
+        <section className="glass-widget space-y-5 rounded-[32px] p-6 sm:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+                <Terminal className="h-5 w-5 text-indigo-600" aria-hidden="true" />
+                Security &amp; Workflow Audit Log ({database.auditLogs.length})
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Recent sign-ins, OTP checks, submissions, AI runs, and Admin score approvals.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void onRefresh()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-4 py-2 text-xs font-medium text-slate-700 transition hover:bg-white"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Refresh Logs
+            </button>
+          </div>
+
+          {database.auditLogs.length === 0 ? (
+            <div className="glass-subwidget rounded-2xl p-10 text-center text-sm text-slate-500">
+              No audit events recorded yet.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {database.auditLogs.slice(0, 80).map((entry) => (
+                <div
+                  key={entry.id}
+                  className="glass-subwidget flex flex-wrap items-start justify-between gap-2 rounded-2xl p-3.5 text-xs"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                          entry.outcome === "success"
+                            ? "bg-emerald-500/15 text-emerald-800"
+                            : entry.outcome === "denied"
+                              ? "bg-amber-500/20 text-amber-900"
+                              : "bg-rose-500/15 text-rose-800"
+                        }`}
+                      >
+                        {entry.outcome}
+                      </span>
+                      <span className="font-mono font-semibold text-slate-900">
+                        {entry.action}
+                      </span>
+                      <span className="text-slate-500">
+                        {entry.actorRole}:{entry.actorId} -&gt; {entry.target}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-slate-700">{entry.detail}</p>
+                  </div>
+                  <span className="font-mono text-[11px] text-slate-500">
+                    {new Date(entry.timestamp).toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
     </div>
   );

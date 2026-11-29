@@ -21,26 +21,6 @@ export default async function Home() {
       ? db.submissions.find((s) => s.Owner_Contact === studentContact) ?? null
       : null;
 
-  const myAssignedTeachers = mySubmission
-    ? db.assignments
-        .filter((a) => a.teamId === mySubmission.Team_ID)
-        .map((a) => ({ evaluatorName: a.evaluatorName, status: a.status }))
-    : [];
-
-  const myTeacherFeedback = mySubmission
-    ? db.teacherEvaluations
-        .filter((ev) => ev.teamId === mySubmission.Team_ID)
-        .map((ev) => ({
-          evaluatorName: ev.evaluatorName,
-          totalScore: ev.totalScore,
-          recommendation: ev.recommendation,
-          strengths: ev.strengths,
-          improvements: ev.improvements,
-          comments: ev.comments,
-          submittedAt: ev.submittedAt,
-        }))
-    : [];
-
   return (
     <StudentShell
       initialSession={
@@ -56,7 +36,9 @@ export default async function Home() {
       submittedCount={db.submissions.length}
       hasGeminiKey={Boolean(cfg.geminiApiKey)}
       otpChannels={{
-        emailReady: Boolean(cfg.smtpUser && cfg.smtpPass),
+        emailReady: Boolean(
+          cfg.agentmailApiKey || (cfg.smtpUser && cfg.smtpPass)
+        ),
         phoneReady: Boolean(
           cfg.twilioAccountSid && cfg.twilioAuthToken && cfg.twilioFromNumber
         ),
@@ -65,8 +47,6 @@ export default async function Home() {
         mySubmission
           ? {
               submission: mySubmission,
-              assignedTeachers: myAssignedTeachers,
-              teacherFeedback: myTeacherFeedback,
               hasReport: Boolean(db.reports[mySubmission.Team_ID]),
             }
           : null

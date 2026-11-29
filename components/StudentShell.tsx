@@ -213,8 +213,6 @@ export function StudentShell({
     async (submission: SubmissionRow) => {
       setUnlockedTeam({
         submission,
-        assignedTeachers: [],
-        teacherFeedback: [],
         hasReport: false,
       });
       await refreshPublicStandings();
@@ -222,7 +220,7 @@ export function StudentShell({
     [refreshPublicStandings]
   );
 
-  // Student Sign In, First-Time Sign Up, or OTP gate (zero Admin/Teacher links exposed!)
+  // Student Sign In, First-Time Sign Up, or OTP gate (zero Admin links exposed)
   if (!studentSession) {
     return (
       <div className="flex min-h-screen items-center justify-center px-4 py-10">

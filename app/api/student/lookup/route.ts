@@ -75,30 +75,9 @@ export async function POST(req: Request) {
     }
   }
 
-  const teacherFeedback = db.teacherEvaluations
-    .filter((ev) => ev.teamId === teamId)
-    .map((ev) => ({
-      evaluatorName: ev.evaluatorName,
-      totalScore: ev.totalScore,
-      recommendation: ev.recommendation,
-      strengths: ev.strengths,
-      improvements: ev.improvements,
-      comments: ev.comments,
-      submittedAt: ev.submittedAt,
-    }));
-
-  const assignedTeachers = db.assignments
-    .filter((a) => a.teamId === teamId)
-    .map((a) => ({
-      evaluatorName: a.evaluatorName,
-      status: a.status,
-    }));
-
   return NextResponse.json({
     ok: true,
     submission,
-    assignedTeachers,
-    teacherFeedback,
     hasReport: Boolean(db.reports[teamId]),
   });
 }

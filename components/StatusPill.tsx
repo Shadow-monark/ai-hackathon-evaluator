@@ -3,7 +3,7 @@
 import { AlertTriangle, CheckCircle2, Clock } from "lucide-react";
 
 /**
- * Shared glassmorphic status pill used consistently across Student, Evaluator & Admin portals.
+ * Shared glassmorphic status pill used consistently across Student & Admin portals.
  */
 export function StatusPill({ status }: { status: string }) {
   const s = status || "Pending";

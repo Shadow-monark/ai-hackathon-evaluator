@@ -7,7 +7,6 @@ import type {
   QaStatus,
   RepoEvidence,
   SubmissionRow,
-  TeacherEvaluation,
   WebsiteEvidence,
 } from "@/lib/types";
 
@@ -40,7 +39,7 @@ type EvaluatorRunOutcome =
     }
   | {
       status: "not-configured" | "error";
-      engineMode: "teacher-and-deterministic" | "live-gemini";
+      engineMode: "deterministic" | "live-gemini";
       clear: ClearAnalysisResult;
       errorDetail?: string;
       notes: string[];
@@ -296,10 +295,10 @@ export async function runEvaluators(params: {
   if (!apiKey) {
     return {
       status: "not-configured",
-      engineMode: "teacher-and-deterministic",
+      engineMode: "deterministic",
       clear: deterministicClear,
       notes: [
-        "Gemini API key not configured — deterministic GitHub/Deployment verification completed; awaiting assigned Teacher Evaluator scoring.",
+        "Gemini API key not configured — deterministic GitHub/Deployment verification completed; awaiting Admin Review or Gemini key.",
       ],
     };
   }
@@ -372,7 +371,7 @@ ${webStr}`;
         clear: deterministicClear,
         errorDetail: "Live Gemini returned incomplete or invalid JSON schema",
         notes: [
-          "Live Gemini returned unexpected schema — routed to Teacher Review without fabricating AI scores.",
+          "Live Gemini returned unexpected schema — routed to Admin Review without fabricating AI scores.",
         ],
       };
     }
@@ -393,7 +392,7 @@ ${webStr}`;
       clear: deterministicClear,
       errorDetail: msg,
       notes: [
-        `Live Gemini API failed (${msg}) — routed to Teacher Review without fabricating AI scores.`,
+        `Live Gemini API failed (${msg}) — routed to Admin Review without fabricating AI scores.`,
       ],
     };
   }
@@ -649,35 +648,31 @@ export async function synthesizeReport(params: {
 }
 
 /**
- * Generates an official Teacher Evaluation Report from verified rubric evaluations.
+ * Generates or updates a structured evidence-only report when the Admin approves a team score.
  */
-export function buildTeacherReport(params: {
+export function synthesizeAdminApprovedReport(params: {
   submission: SubmissionRow;
-  evaluations: TeacherEvaluation[];
-  avgTotal: number;
+  approvedScore: number;
   classification: string;
-  avgComponents: {
-    deployment: number;
-    frontend: number;
-    backend: number;
-    evidence: number;
-    prompt: number;
-  };
+  reviewer: string;
+  comments: string;
 }): { reportTitle: string; reportText: string; html: string } {
-  const { submission, evaluations, avgTotal, classification, avgComponents } = params;
+  const { submission, approvedScore, classification, reviewer, comments } = params;
   const ver = String(submission.Submission_Version || "1").trim() || "1";
-  const reportTitle = `AI_Hackathon_Report_${submission.Team_ID}_v${ver}`;
+  const reportTitle = `HackEval_Approved_Report_${submission.Team_ID}_v${ver}`;
 
-  const evalBlocks = evaluations.map(
-    (ev, idx) =>
-      `Reviewer #${idx + 1}: ${ev.evaluatorName} (${ev.evaluatorId})\n` +
-      `Scores: Deploy ${ev.deploymentScore}/20 | FE ${ev.frontendScore}/20 | BE ${ev.backendScore}/25 | Evid ${ev.evidenceScore}/15 | Prompt ${ev.promptScore}/20 => Total ${ev.totalScore}/100\n` +
-      `Recommendation: ${ev.recommendation}\n` +
-      `Strengths: ${ev.strengths || "None noted"}\n` +
-      `Improvements: ${ev.improvements || "None noted"}\n` +
-      `Comments: ${ev.comments || "None noted"}\n` +
-      `Submitted At: ${ev.submittedAt}`
-  );
+  const deployment =
+    submission.Deployment_Score === "" ? "Not run" : submission.Deployment_Score;
+  const frontend =
+    submission.Frontend_Score === "" ? "Admin Reviewed" : submission.Frontend_Score;
+  const backend =
+    submission.Backend_Score === "" ? "Admin Reviewed" : submission.Backend_Score;
+  const evidence =
+    submission.Evidence_Score === "" ? "Not run" : submission.Evidence_Score;
+  const prompt =
+    submission.Prompt_Engineering_Score === ""
+      ? "Not run"
+      : submission.Prompt_Engineering_Score;
 
   const reportText = [
     "1. Team Details",
@@ -687,31 +682,32 @@ export function buildTeacherReport(params: {
     `GitHub: ${submission.GitHub_URL}`,
     `Live Website: ${submission.Live_Website_URL}`,
     "",
-    "2. Final Approved Teacher Score",
-    `Final Score: ${avgTotal}/100 (${classification}) across ${evaluations.length} evaluator(s)`,
+    "2. Approved Final Score",
+    `Final Score: ${approvedScore}/100 (${classification})`,
+    `Reviewed By: ${reviewer}`,
     "",
-    "3. Averaged Rubric Breakdown",
-    `- Deployment: ${avgComponents.deployment}/20`,
-    `- Frontend UI: ${avgComponents.frontend}/20`,
-    `- Backend Logic: ${avgComponents.backend}/25`,
-    `- Code & Live Evidence: ${avgComponents.evidence}/15`,
-    `- Prompt Quality: ${avgComponents.prompt}/20`,
+    "3. Recorded Component Metrics",
+    `- Deployment (/20): ${deployment}`,
+    `- Frontend (/20): ${frontend}`,
+    `- Backend (/25): ${backend}`,
+    `- Evidence (/15): ${evidence}`,
+    `- Prompt Engineering (/20): ${prompt} (Combined CLEAR: ${submission.Combined_CLEAR || "0"}/50)`,
     "",
-    "4. Teacher / Evaluator Assessments",
-    evalBlocks.join("\n\n"),
+    "4. Admin Review Notes",
+    comments || "Approved without additional notes.",
   ].join("\n");
 
   const html = buildHtmlReportEnvelope({
     teamId: submission.Team_ID,
     teamName: submission.Team_Name,
     projectTitle: submission.Project_Title,
-    totalScore: avgTotal,
+    totalScore: approvedScore,
     classification,
-    deploymentScore: avgComponents.deployment,
-    frontendScore: avgComponents.frontend,
-    backendScore: avgComponents.backend,
-    evidenceScore: avgComponents.evidence,
-    promptScore: avgComponents.prompt,
+    deploymentScore: deployment,
+    frontendScore: frontend,
+    backendScore: backend,
+    evidenceScore: evidence,
+    promptScore: prompt,
     reportText,
   });
 

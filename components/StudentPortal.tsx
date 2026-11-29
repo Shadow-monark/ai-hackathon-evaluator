@@ -16,14 +16,12 @@ import {
   Loader2,
   Lock,
   Send,
-  UserCheck,
 } from "lucide-react";
 import type {
   ClearBreakdown,
   PublicLeaderboardEntry,
   SubmissionInput,
   SubmissionRow,
-  TeamTeacherFeedback,
 } from "@/lib/types";
 import { isSafeHttpUrlString, parseJsonSafe } from "@/lib/security/validate";
 import { estimateTokens, validateSubmission } from "@/lib/evaluator/validation";
@@ -31,8 +29,6 @@ import { StatusPill } from "@/components/StatusPill";
 
 export interface UnlockedTeamData {
   submission: SubmissionRow;
-  assignedTeachers: Array<{ evaluatorName: string; status: string }>;
-  teacherFeedback: TeamTeacherFeedback[];
   hasReport: boolean;
 }
 
@@ -169,8 +165,6 @@ export function StudentPortal({
       const data = (await res.json()) as {
         ok?: boolean;
         submission?: SubmissionRow;
-        assignedTeachers?: Array<{ evaluatorName: string; status: string }>;
-        teacherFeedback?: TeamTeacherFeedback[];
         hasReport?: boolean;
         error?: string;
       };
@@ -179,8 +173,6 @@ export function StudentPortal({
       }
       onTeamUnlocked({
         submission: data.submission,
-        assignedTeachers: data.assignedTeachers ?? [],
-        teacherFeedback: data.teacherFeedback ?? [],
         hasReport: Boolean(data.hasReport),
       });
       setLookupPasscode("");
@@ -393,24 +385,6 @@ export function StudentPortal({
                   )}
                 </div>
 
-                {unlockedTeam && unlockedTeam.assignedTeachers.length > 0 && (
-                  <div className="glass-subwidget mt-4 rounded-2xl p-3.5 text-xs">
-                    <p className="flex items-center gap-1.5 font-semibold text-slate-800">
-                      <UserCheck className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
-                      Assigned Evaluators
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {unlockedTeam.assignedTeachers.map((t, i) => (
-                        <span
-                          key={`${t.evaluatorName}-${i}`}
-                          className="glass-pill rounded-full px-2.5 py-0.5 text-[11px] text-slate-700"
-                        >
-                          {t.evaluatorName} ({t.status})
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
 
               <div className="glass-subwidget mt-6 space-y-3 rounded-[22px] p-5">
@@ -436,7 +410,7 @@ export function StudentPortal({
                   </div>
                 ) : (
                   <p className="text-sm text-slate-600">
-                    Waiting for verification & assigned Teacher Evaluator scoring.
+                    Queued for automated GitHub, live deployment & AI rubric scoring.
                   </p>
                 )}
 
@@ -469,7 +443,7 @@ export function StudentPortal({
                   Verification & Rubric Breakdown
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Real GitHub/live deployment checks plus verified Teacher & AI assessments.
+                  Real GitHub/live deployment checks plus verified AI rubric assessments.
                 </p>
               </div>
 
@@ -504,43 +478,7 @@ export function StudentPortal({
                 </div>
               ) : (
                 <div className="glass-subwidget rounded-2xl p-6 text-center text-xs text-slate-600">
-                  Queued for verification pipeline and evaluator assignment.
-                </div>
-              )}
-
-              {unlockedTeam && unlockedTeam.teacherFeedback.length > 0 && (
-                <div className="space-y-2.5">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    Teacher Evaluator Feedback
-                  </h4>
-                  {unlockedTeam.teacherFeedback.map((fb, idx) => (
-                    <div
-                      key={`${fb.evaluatorName}-${idx}`}
-                      className="glass-subwidget rounded-2xl p-4 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-900">
-                          {fb.evaluatorName} · {fb.recommendation}
-                        </span>
-                        <span className="font-mono font-bold text-indigo-700">
-                          {fb.totalScore}/100
-                        </span>
-                      </div>
-                      {fb.strengths && (
-                        <p className="mt-1.5 text-slate-700">
-                          <strong>Strengths:</strong> {fb.strengths}
-                        </p>
-                      )}
-                      {fb.improvements && (
-                        <p className="mt-1 text-slate-700">
-                          <strong>Improvements:</strong> {fb.improvements}
-                        </p>
-                      )}
-                      {fb.comments && (
-                        <p className="mt-1 text-slate-600">{fb.comments}</p>
-                      )}
-                    </div>
-                  ))}
+                  Queued for automated verification and AI scoring pipeline.
                 </div>
               )}
 
@@ -633,7 +571,7 @@ export function StudentPortal({
             Submit Your Hackathon Project
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            2 clean steps — your GitHub repo and live URL are verified automatically and assigned to an Evaluator.
+            2 clean steps — your GitHub repo and live URL are verified automatically and queued for AI rubric scoring.
           </p>
         </div>
 

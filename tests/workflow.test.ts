@@ -75,8 +75,6 @@ describe("validation, batching & zero fake data guarantees", () => {
   it("initializes an empty zero-fake-data database", () => {
     const db = createEmptyDatabase();
     expect(db.submissions).toEqual([]);
-    expect(db.assignments).toEqual([]);
-    expect(db.teacherEvaluations).toEqual([]);
     expect(db.leaderboard).toEqual([]);
     expect(toPublicLeaderboard(db)).toEqual([]);
   });
@@ -100,7 +98,7 @@ describe("validation, batching & zero fake data guarantees", () => {
       geminiApiKey: "",
     });
     expect(out.status).toBe("not-configured");
-    expect(out.engineMode).toBe("teacher-and-deterministic");
+    expect(out.engineMode).toBe("deterministic");
   });
 
   it("filters only pending statuses and caps batch at 5", () => {

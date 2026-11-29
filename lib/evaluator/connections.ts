@@ -1,6 +1,9 @@
 import type { ConnectionCheckItem, RuntimeConfig } from "@/lib/types";
 import { assertSafeExternalUrl } from "@/lib/security/network";
-import { testSmtpConnection } from "@/lib/security/otp-delivery";
+import {
+  testAgentMailConnection,
+  testSmtpConnection,
+} from "@/lib/security/otp-delivery";
 
 async function timedProbe(
   url: string,
@@ -198,7 +201,45 @@ export async function testAllConnections(
       }
     })(),
 
-    // 5. Gmail SMTP OTP delivery
+    // 5. AgentMail OTP API
+    (async (): Promise<ConnectionCheckItem> => {
+      if (!cfg.agentmailApiKey.trim()) {
+        return {
+          service: "agentmail",
+          configured: false,
+          ok: false,
+          status: "Not Configured",
+          latencyMs: 0,
+          detail: "Connect AgentMail in Vercel or add AGENTMAIL_API_KEY for zero-SMTP OTP emails.",
+        };
+      }
+      const start = Date.now();
+      try {
+        const inboxId = await testAgentMailConnection({
+          apiKey: cfg.agentmailApiKey.trim(),
+          inboxId: cfg.agentmailInboxId.trim(),
+        });
+        return {
+          service: "agentmail",
+          configured: true,
+          ok: true,
+          status: "Connected (API)",
+          latencyMs: Date.now() - start,
+          detail: `Ready sender inbox: ${inboxId}`,
+        };
+      } catch (err) {
+        return {
+          service: "agentmail",
+          configured: true,
+          ok: false,
+          status: "API Failed",
+          latencyMs: Date.now() - start,
+          detail: err instanceof Error ? err.message : "AgentMail check failed",
+        };
+      }
+    })(),
+
+    // 6. Gmail SMTP OTP delivery
     (async (): Promise<ConnectionCheckItem> => {
       if (!cfg.smtpUser.trim() || !cfg.smtpPass.trim()) {
         return {

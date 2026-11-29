@@ -1,11 +1,12 @@
 import net from "node:net";
 import tls from "node:tls";
+import { AgentMailClient } from "agentmail";
 import type { OtpChannel, RuntimeConfig, UserRole } from "@/lib/types";
 import { maskContact } from "@/lib/security/validate";
 
 export interface OtpDeliveryResult {
   delivered: boolean;
-  provider: "gmail-smtp" | "twilio-sms" | "server-console";
+  provider: "agentmail" | "gmail-smtp" | "twilio-sms" | "server-console";
   destinationMasked: string;
   notConfigured?: boolean;
   error?: string;
@@ -227,8 +228,50 @@ async function sendSmsViaTwilio(params: {
   }
 }
 
+async function resolveAgentMailInbox(
+  client: AgentMailClient,
+  preferredInboxId?: string
+): Promise<string> {
+  const cleaned = preferredInboxId?.trim();
+  if (cleaned) return cleaned;
+  const listed = await client.inboxes.list({ limit: 10 });
+  const active = listed.inboxes.find((b) => b.status !== "deactivated");
+  if (active) return active.inboxId;
+  const created = await client.inboxes.create({
+    displayName: "HackEval Verification",
+    clientId: "hackeval-otp-sender",
+  });
+  return created.inboxId;
+}
+
+export async function testAgentMailConnection(params: {
+  apiKey: string;
+  inboxId?: string;
+}): Promise<string> {
+  const client = new AgentMailClient({ apiKey: params.apiKey });
+  const inboxId = await resolveAgentMailInbox(client, params.inboxId);
+  return inboxId;
+}
+
+async function sendEmailViaAgentMail(params: {
+  apiKey: string;
+  inboxId?: string;
+  to: string;
+  subject: string;
+  text: string;
+}): Promise<void> {
+  const client = new AgentMailClient({ apiKey: params.apiKey });
+  const inboxId = await resolveAgentMailInbox(client, params.inboxId);
+  await client.inboxes.messages.send(inboxId, {
+    to: sanitizeHeader(params.to),
+    subject: sanitizeHeader(params.subject),
+    text: params.text,
+    labels: ["hackeval", "otp"],
+  });
+}
+
 /**
- * Dispatches a 6-digit OTP via Gmail SMTP or Twilio SMS; logs strictly to server stdout if unconfigured locally.
+ * Dispatches a 6-digit OTP via AgentMail / Gmail SMTP or Twilio SMS; fails closed in production if unconfigured.
  */
 export async function deliverOtpCode(params: {
   cfg: RuntimeConfig;
@@ -240,16 +283,33 @@ export async function deliverOtpCode(params: {
 }): Promise<OtpDeliveryResult> {
   const masked = maskContact(params.destination);
   const roleLabel =
-    params.role === "admin"
-      ? "Admin Studio"
-      : params.role === "evaluator"
-        ? "Teacher Evaluator Desk"
-        : "Student Portal";
+    params.role === "admin" ? "Admin Studio" : "Student Portal";
 
   const message =
     `HackEval Verification Code: ${params.code}\n` +
     `Portal: ${roleLabel} (${params.subjectName})\n` +
     `Valid for 5 minutes. Never share this code with anyone.`;
+
+  if (params.channel === "email" && params.cfg.agentmailApiKey) {
+    try {
+      await sendEmailViaAgentMail({
+        apiKey: params.cfg.agentmailApiKey,
+        inboxId: params.cfg.agentmailInboxId,
+        to: params.destination,
+        subject: `HackEval ${roleLabel} OTP: ${params.code}`,
+        text: message,
+      });
+      return { delivered: true, provider: "agentmail", destinationMasked: masked };
+    } catch (err) {
+      return {
+        delivered: false,
+        provider: "agentmail",
+        destinationMasked: masked,
+        error:
+          err instanceof Error ? err.message : "AgentMail OTP delivery failed",
+      };
+    }
+  }
 
   if (params.channel === "email" && params.cfg.smtpUser && params.cfg.smtpPass) {
     try {
@@ -307,13 +367,13 @@ export async function deliverOtpCode(params: {
   if (!allowLocalConsoleFallback) {
     return {
       delivered: false,
-      provider: params.channel === "email" ? "gmail-smtp" : "twilio-sms",
+      provider: params.channel === "email" ? "agentmail" : "twilio-sms",
       destinationMasked: masked,
       notConfigured: true,
       error:
         params.channel === "email"
-          ? "Gmail OTP is not configured yet. Admin must set SMTP_USER and a 16-char Gmail App Password (SMTP_PASS) in Vercel Environment Variables or Admin Settings."
-          : "SMS OTP (Twilio) is not configured yet. Please select Gmail OTP or ask Admin to configure Twilio SMS credentials.",
+          ? "Email OTP delivery is not configured yet (AgentMail or Gmail SMTP). Admin must connect AgentMail or set SMTP_USER / SMTP_PASS."
+          : "SMS OTP (Twilio) is not configured yet. Switch to Email OTP or configure Twilio SMS credentials.",
     };
   }
 

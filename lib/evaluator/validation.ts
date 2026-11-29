@@ -125,8 +125,6 @@ export function validateSubmission(
     PDF_Report_URL: raw.PDF_Report_URL ?? "",
     Faculty_Adjusted_Score: raw.Faculty_Adjusted_Score ?? "",
     AI_Engine_Used: raw.AI_Engine_Used ?? "",
-    Teacher_Avg_Score: raw.Teacher_Avg_Score ?? "",
-    Assigned_Evaluator_IDs: raw.Assigned_Evaluator_IDs ?? [],
     Repo_Evidence_JSON: raw.Repo_Evidence_JSON ?? "",
     Website_Evidence_JSON: raw.Website_Evidence_JSON ?? "",
   };

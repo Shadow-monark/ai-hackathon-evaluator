@@ -15,6 +15,8 @@ export async function POST(req: Request) {
     githubToken?: string;
     browserlessToken?: string;
     n8nWebhookUrl?: string;
+    agentmailApiKey?: string;
+    agentmailInboxId?: string;
     smtpHost?: string;
     smtpPort?: number;
     smtpUser?: string;
@@ -58,6 +60,14 @@ export async function POST(req: Request) {
           ? sanitizeText(body.browserlessToken, 256)
           : undefined,
       n8nWebhookUrl: webhook,
+      agentmailApiKey:
+        body.agentmailApiKey !== undefined
+          ? sanitizeText(body.agentmailApiKey, 256)
+          : undefined,
+      agentmailInboxId:
+        body.agentmailInboxId !== undefined
+          ? sanitizeText(body.agentmailInboxId, 160)
+          : undefined,
       smtpHost: body.smtpHost !== undefined ? sanitizeText(body.smtpHost, 120) : undefined,
       smtpPort: body.smtpPort,
       smtpUser: body.smtpUser !== undefined ? sanitizeText(body.smtpUser, 160) : undefined,
@@ -82,7 +92,7 @@ export async function POST(req: Request) {
       action: "CONFIG_UPDATED",
       target: "runtime-config",
       outcome: "success",
-      detail: `Updated settings (Gemini=${config.hasGeminiKey}, GitHub=${config.hasGithubToken}, SMTP=${Boolean(config.smtpUser && config.hasSmtpPass)}, Twilio=${config.hasTwilioConfig})`,
+      detail: `Updated settings (Gemini=${config.hasGeminiKey}, GitHub=${config.hasGithubToken}, AgentMail=${config.hasAgentmailKey}, SMTP=${Boolean(config.smtpUser && config.hasSmtpPass)}, Twilio=${config.hasTwilioConfig})`,
     });
 
     return NextResponse.json({ ok: true, config });

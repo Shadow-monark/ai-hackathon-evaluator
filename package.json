@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "agentmail": "^0.5.54",
     "lucide-react": "^1.83.0",
     "next": "16.4.6",
     "react": "19.3.0",

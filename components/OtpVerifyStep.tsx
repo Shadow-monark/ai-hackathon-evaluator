@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ArrowLeft, Loader2, MailCheck, ShieldCheck, Smartphone } from "lucide-react";
-import type { EvaluatorAccount, OtpChannel, UserRole } from "@/lib/types";
+import type { OtpChannel, UserRole } from "@/lib/types";
 
 export interface OtpChallengeState {
   challengeId: string;
@@ -17,12 +17,11 @@ interface OtpVerifyStepProps {
   onBack: () => void;
   onVerified: (data: {
     session: { id: string; role: UserRole; name: string; verifiedContact?: string };
-    evaluator?: EvaluatorAccount;
   }) => Promise<void> | void;
 }
 
 /**
- * Reusable 6-digit OTP verification step for Student, Teacher Evaluator & Admin logins.
+ * Reusable 6-digit OTP verification step for Student & Admin logins.
  */
 export function OtpVerifyStep({
   expectedRole,
@@ -56,13 +55,12 @@ export function OtpVerifyStep({
           name: string;
           verifiedContact?: string;
         };
-        evaluator?: EvaluatorAccount;
         error?: string;
       };
       if (!res.ok || !data.ok || !data.session) {
         throw new Error(data.error || "Invalid OTP code");
       }
-      await onVerified({ session: data.session, evaluator: data.evaluator });
+      await onVerified({ session: data.session });
     } catch (err) {
       setError(err instanceof Error ? err.message : "OTP verification failed");
     } finally {
@@ -83,7 +81,7 @@ export function OtpVerifyStep({
         </p>
         <p className="mt-1 text-[11px] text-slate-600">
           {challenge.provider === "server-console"
-            ? "Gmail SMTP / Twilio SMS is not configured yet — check server/deployment logs or ask your Admin to configure email/SMS keys."
+            ? "AgentMail / Gmail SMTP / Twilio SMS is not configured yet — check server logs or ask your Admin to connect OTP delivery."
             : `Delivered via ${challenge.provider}. Valid for 5 minutes.`}
         </p>
       </div>

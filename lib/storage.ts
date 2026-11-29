@@ -6,7 +6,6 @@ import type {
   PublicConfigStatus,
   PublicLeaderboardEntry,
   RuntimeConfig,
-  SubmissionRow,
 } from "@/lib/types";
 import { createJsonStore, resolveDataDir } from "@/lib/atomic-fs";
 import { computeAnalyticsAndLeaderboard } from "@/lib/evaluator/analytics";
@@ -19,8 +18,6 @@ export function createEmptyDatabase(): MasterDatabase {
   const { analytics, leaderboard } = computeAnalyticsAndLeaderboard([]);
   return {
     submissions: [],
-    assignments: [],
-    teacherEvaluations: [],
     facultyReview: [],
     aiEvaluations: [],
     clearAnalysis: [],
@@ -40,10 +37,6 @@ function normalizeDatabase(raw: unknown): MasterDatabase {
   const { analytics, leaderboard } = computeAnalyticsAndLeaderboard(submissions);
   return {
     submissions,
-    assignments: Array.isArray(parsed.assignments) ? parsed.assignments : [],
-    teacherEvaluations: Array.isArray(parsed.teacherEvaluations)
-      ? parsed.teacherEvaluations
-      : [],
     facultyReview: Array.isArray(parsed.facultyReview) ? parsed.facultyReview : [],
     aiEvaluations: Array.isArray(parsed.aiEvaluations) ? parsed.aiEvaluations : [],
     clearAnalysis: Array.isArray(parsed.clearAnalysis) ? parsed.clearAnalysis : [],
@@ -108,7 +101,7 @@ export async function clearAllDatabase(actorId: string): Promise<MasterDatabase>
     action: "DATABASE_CLEARED",
     target: "master-database",
     outcome: "success",
-    detail: "Cleared all submissions, assignments, evaluations, and reports",
+    detail: "Cleared all submissions, evaluations, and reports",
   });
   await dbJsonStore.write(empty);
   return empty;
@@ -140,16 +133,6 @@ export function toPublicLeaderboard(db: MasterDatabase): PublicLeaderboardEntry[
       };
     })
     .sort((a, b) => a.Rank - b.Rank);
-}
-
-export function syncAssignedEvaluatorsOnSubmission(
-  db: MasterDatabase,
-  row: SubmissionRow
-): SubmissionRow {
-  row.Assigned_Evaluator_IDs = db.assignments
-    .filter((a) => a.teamId === row.Team_ID)
-    .map((a) => a.evaluatorId);
-  return row;
 }
 
 const configJsonStore = createJsonStore<Partial<RuntimeConfig>>(
@@ -188,6 +171,14 @@ export async function readConfig(): Promise<RuntimeConfig> {
       process.env.BROWSERLESS_TOKEN
     ),
     n8nWebhookUrl: pickNonEmpty(fileCfg.n8nWebhookUrl, process.env.N8N_WEBHOOK_URL),
+    agentmailApiKey: pickNonEmpty(
+      fileCfg.agentmailApiKey,
+      process.env.AGENTMAIL_API_KEY
+    ),
+    agentmailInboxId: pickNonEmpty(
+      fileCfg.agentmailInboxId,
+      process.env.AGENTMAIL_INBOX_ID
+    ),
     smtpHost: pickNonEmpty(
       fileCfg.smtpHost,
       process.env.SMTP_HOST,
@@ -255,6 +246,14 @@ export async function writeConfig(
         ? patch.browserlessToken.trim()
         : current.browserlessToken,
     n8nWebhookUrl: nextWebhook,
+    agentmailApiKey:
+      patch.agentmailApiKey !== undefined
+        ? patch.agentmailApiKey.trim()
+        : current.agentmailApiKey,
+    agentmailInboxId:
+      patch.agentmailInboxId !== undefined
+        ? patch.agentmailInboxId.trim()
+        : current.agentmailInboxId,
     smtpHost:
       patch.smtpHost !== undefined && patch.smtpHost.trim()
         ? patch.smtpHost.trim()
@@ -291,6 +290,8 @@ export function toPublicConfigStatus(cfg: RuntimeConfig): PublicConfigStatus {
     hasGithubToken: Boolean(cfg.githubToken),
     hasBrowserlessToken: Boolean(cfg.browserlessToken),
     n8nWebhookUrl: cfg.n8nWebhookUrl,
+    hasAgentmailKey: Boolean(cfg.agentmailApiKey),
+    agentmailInboxId: cfg.agentmailInboxId,
     smtpHost: cfg.smtpHost,
     smtpPort: cfg.smtpPort,
     smtpUser: cfg.smtpUser,

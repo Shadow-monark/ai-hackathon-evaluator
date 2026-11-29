@@ -4,14 +4,13 @@ import { getStorageBackendMode } from "@/lib/atomic-fs";
 import {
   getServerSession,
   isAdminSetupRequired,
-  listPublicEvaluators,
 } from "@/lib/security/auth";
 import { readConfig, readDatabase, toPublicConfigStatus } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "HackEval — Admin & Faculty Studio",
+  title: "HackEval — Admin & AI Studio",
 };
 
 export default async function AdminPage() {
@@ -23,7 +22,7 @@ export default async function AdminPage() {
 
   const storageBackend = getStorageBackendMode();
   const otpChannels = {
-    emailReady: Boolean(cfg.smtpUser && cfg.smtpPass),
+    emailReady: Boolean(cfg.agentmailApiKey || (cfg.smtpUser && cfg.smtpPass)),
     phoneReady: Boolean(
       cfg.twilioAccountSid && cfg.twilioAuthToken && cfg.twilioFromNumber
     ),
@@ -33,7 +32,6 @@ export default async function AdminPage() {
     return (
       <AdminShell
         initialDatabase={null}
-        initialEvaluators={[]}
         initialConfig={null}
         setupRequired={setupRequired}
         storageBackend={storageBackend}
@@ -42,15 +40,11 @@ export default async function AdminPage() {
     );
   }
 
-  const [database, evaluators] = await Promise.all([
-    readDatabase(),
-    listPublicEvaluators(),
-  ]);
+  const database = await readDatabase();
 
   return (
     <AdminShell
       initialDatabase={database}
-      initialEvaluators={evaluators}
       initialConfig={toPublicConfigStatus(cfg)}
       setupRequired={false}
       storageBackend={storageBackend}

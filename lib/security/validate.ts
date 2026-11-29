@@ -28,10 +28,6 @@ export function isValidTeamId(teamId: unknown): boolean {
   return SAFE_ID_REGEX.test(String(teamId ?? "").trim());
 }
 
-export function isValidEvaluatorId(id: unknown): boolean {
-  return /^[A-Za-z0-9_-]{2,24}$/.test(String(id ?? "").trim());
-}
-
 export function isValidEmail(email: unknown): boolean {
   const s = String(email ?? "").trim();
   return s.length <= 160 && EMAIL_REGEX.test(s);

@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "evaluator" | "student";
+export type UserRole = "admin" | "student";
 
 export type OtpChannel = "email" | "phone";
 
@@ -32,55 +32,6 @@ export interface SessionPayload {
   tokenVersion: number;
   iat: number;
   exp: number;
-}
-
-export interface EvaluatorAccount {
-  id: string;
-  name: string;
-  email: string;
-  phone: string;
-  department: string;
-  specialty: string;
-  active: boolean;
-  createdAt: string;
-  updatedAt: string;
-  lastLoginAt?: string;
-}
-
-export interface TeamAssignment {
-  id: string;
-  teamId: string;
-  evaluatorId: string;
-  evaluatorName: string;
-  priority: "Normal" | "High" | "Urgent";
-  status: "Assigned" | "In Progress" | "Evaluated";
-  assignedBy: string;
-  assignedAt: string;
-  updatedAt: string;
-  notes: string;
-}
-
-export type TeacherRecommendation =
-  | "Approve"
-  | "Needs Revision"
-  | "Flag Plagiarism / Incomplete";
-
-export interface TeacherEvaluation {
-  id: string;
-  teamId: string;
-  evaluatorId: string;
-  evaluatorName: string;
-  deploymentScore: number;
-  frontendScore: number;
-  backendScore: number;
-  evidenceScore: number;
-  promptScore: number;
-  totalScore: number;
-  recommendation: TeacherRecommendation;
-  strengths: string;
-  improvements: string;
-  comments: string;
-  submittedAt: string;
 }
 
 export interface AuditLogEntry {
@@ -210,8 +161,6 @@ export interface SubmissionRow extends SubmissionInput {
   PDF_Report_URL: string;
   Faculty_Adjusted_Score: number | "";
   AI_Engine_Used?: AiEngineState;
-  Teacher_Avg_Score?: number | "";
-  Assigned_Evaluator_IDs?: string[];
   Repo_Evidence_JSON?: string;
   Website_Evidence_JSON?: string;
 }
@@ -296,7 +245,7 @@ export interface StoredReport {
   reportTitle: string;
   reportText: string;
   html: string;
-  engineMode: "live-gemini" | "teacher-and-deterministic";
+  engineMode: "live-gemini" | "deterministic";
   generatedAt: string;
 }
 
@@ -311,10 +260,10 @@ export interface WorkflowRunLog {
   runId: string;
   startedAt: string;
   finishedAt: string;
-  trigger: "manual-batch" | "single-team" | "faculty-sync" | "teacher-eval";
+  trigger: "manual-batch" | "single-team" | "faculty-sync";
   batchSize: number;
   processedTeams: string[];
-  engineMode: "live-gemini" | "teacher-and-deterministic";
+  engineMode: "live-gemini" | "deterministic";
   steps: StepTrace[];
 }
 
@@ -324,6 +273,8 @@ export interface RuntimeConfig {
   githubToken: string;
   browserlessToken: string;
   n8nWebhookUrl: string;
+  agentmailApiKey: string;
+  agentmailInboxId: string;
   smtpHost: string;
   smtpPort: number;
   smtpUser: string;
@@ -340,6 +291,8 @@ export interface PublicConfigStatus {
   hasGithubToken: boolean;
   hasBrowserlessToken: boolean;
   n8nWebhookUrl: string;
+  hasAgentmailKey: boolean;
+  agentmailInboxId: string;
   smtpHost: string;
   smtpPort: number;
   smtpUser: string;
@@ -349,7 +302,14 @@ export interface PublicConfigStatus {
 }
 
 export interface ConnectionCheckItem {
-  service: "gemini" | "github" | "browserless" | "n8n" | "gmail-smtp" | "twilio-sms";
+  service:
+    | "gemini"
+    | "github"
+    | "browserless"
+    | "n8n"
+    | "agentmail"
+    | "gmail-smtp"
+    | "twilio-sms";
   configured: boolean;
   ok: boolean;
   status: string;
@@ -357,28 +317,8 @@ export interface ConnectionCheckItem {
   detail: string;
 }
 
-export interface EvaluatorWorkspacePayload {
-  evaluator: EvaluatorAccount;
-  assignments: TeamAssignment[];
-  teams: SubmissionRow[];
-  myEvaluations: TeacherEvaluation[];
-  availableReportTeamIds: string[];
-}
-
-export interface TeamTeacherFeedback {
-  evaluatorName: string;
-  totalScore: number;
-  recommendation: TeacherRecommendation;
-  strengths: string;
-  improvements: string;
-  comments: string;
-  submittedAt: string;
-}
-
 export interface MasterDatabase {
   submissions: SubmissionRow[];
-  assignments: TeamAssignment[];
-  teacherEvaluations: TeacherEvaluation[];
   facultyReview: FacultyReviewRow[];
   aiEvaluations: AiEvaluationRow[];
   clearAnalysis: ClearAnalysisRow[];

@@ -4,7 +4,6 @@ import {
   discardOtpChallenge,
   issueSessionCookie,
   prepareAdminOtpChallenge,
-  prepareEvaluatorOtpChallenge,
   prepareStudentOtpChallenge,
 } from "@/lib/security/auth";
 import { parseJsonBody } from "@/lib/security/http";
@@ -58,12 +57,7 @@ export async function POST(req: Request) {
   if (!parsed.ok) return parsed.response;
 
   const body = parsed.data;
-  const role: UserRole =
-    body.role === "admin"
-      ? "admin"
-      : body.role === "evaluator"
-        ? "evaluator"
-        : "student";
+  const role: UserRole = body.role === "admin" ? "admin" : "student";
   const channel: OtpChannel = body.channel === "phone" ? "phone" : "email";
   const password = String(body.password ?? "");
 
@@ -124,12 +118,6 @@ export async function POST(req: Request) {
 
   if (role === "admin") {
     prep = await prepareAdminOtpChallenge({ password, channel });
-  } else if (role === "evaluator") {
-    prep = await prepareEvaluatorOtpChallenge({
-      identifier: sanitizeText(body.identifier, 160),
-      passcode: password,
-      channel,
-    });
   } else {
     prep = await prepareStudentOtpChallenge({
       name: sanitizeText(body.name, 100),

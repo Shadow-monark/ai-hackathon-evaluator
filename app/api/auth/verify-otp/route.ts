@@ -36,9 +36,7 @@ export async function POST(req: Request) {
   if (!parsed.ok) return parsed.response;
 
   const expectedRole: UserRole | undefined =
-    parsed.data.expectedRole === "admin" ||
-    parsed.data.expectedRole === "evaluator" ||
-    parsed.data.expectedRole === "student"
+    parsed.data.expectedRole === "admin" || parsed.data.expectedRole === "student"
       ? parsed.data.expectedRole
       : undefined;
 
@@ -80,7 +78,6 @@ export async function POST(req: Request) {
       name: result.session.name,
       verifiedContact: result.session.verifiedContact,
     },
-    ...(result.evaluator ? { evaluator: result.evaluator } : {}),
   });
   await issueSessionCookie(res, req, result.session);
   return res;

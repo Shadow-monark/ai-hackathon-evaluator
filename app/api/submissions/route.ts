@@ -6,7 +6,6 @@ import {
   mutateDatabase,
   readConfig,
   readDatabase,
-  syncAssignedEvaluatorsOnSubmission,
   toPublicLeaderboard,
 } from "@/lib/storage";
 import {
@@ -159,7 +158,7 @@ export async function POST(req: Request) {
     const prev = existingIdx >= 0 ? db.submissions[existingIdx] : null;
     const version = prev ? String(Number(prev.Submission_Version || 1) + 1) : "1";
 
-    const row: SubmissionRow = syncAssignedEvaluatorsOnSubmission(db, {
+    const row: SubmissionRow = {
       ...check.submission,
       Team_ID: teamId,
       Submission_Version: version,
@@ -185,8 +184,7 @@ export async function POST(req: Request) {
       PDF_Report_URL: "",
       Faculty_Adjusted_Score: "",
       AI_Engine_Used: "",
-      Teacher_Avg_Score: "",
-    });
+    };
 
     if (existingIdx >= 0) {
       db.submissions[existingIdx] = row;

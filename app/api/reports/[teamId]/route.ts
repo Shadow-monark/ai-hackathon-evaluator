@@ -30,11 +30,7 @@ export async function GET(
     session.role === "admin" ||
     (session.role === "student" &&
       Boolean(sub?.Owner_Contact) &&
-      sub?.Owner_Contact === (session.verifiedContact || session.sub)) ||
-    (session.role === "evaluator" &&
-      db.assignments.some(
-        (a) => a.teamId === teamId && a.evaluatorId === session.sub
-      ));
+      sub?.Owner_Contact === (session.verifiedContact || session.sub));
 
   if (!allowed) {
     return NextResponse.json(

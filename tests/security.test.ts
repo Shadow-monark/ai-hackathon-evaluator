@@ -57,7 +57,7 @@ describe("GRAVITAS Security: cryptography & signed sessions", () => {
   it("rejects tampered and expired HMAC tokens", () => {
     const secret = "0123456789abcdef0123456789abcdef";
     const token = signToken(
-      { sub: "EV-101", role: "evaluator", exp: Date.now() + 60_000 },
+      { sub: "stu:riya@gmail.com", role: "student", exp: Date.now() + 60_000 },
       secret
     );
     expect(verifyToken(token, secret)?.exp).toBeGreaterThan(Date.now());
@@ -299,7 +299,7 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
     expect(postLockout.ok).toBe(false);
   });
 
-  it("blocks student session cookies from /admin, /evaluator, and protected staff APIs at edge proxy", () => {
+  it("blocks student session cookies from /admin and protected staff APIs at edge proxy", () => {
     const secret = "proxy-test-secret-0123456789abcdef";
     const studentToken = signToken(
       {
@@ -311,11 +311,11 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
       },
       secret
     );
-    const evalToken = signToken(
+    const adminToken = signToken(
       {
-        sub: "EV-101",
-        name: "Dr. Meera",
-        role: "evaluator",
+        sub: "admin",
+        name: "Organizer",
+        role: "admin",
         exp: Date.now() + 60_000,
       },
       secret
@@ -328,39 +328,20 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
     expect(resAdminPage.status).toBe(307);
     expect(resAdminPage.headers.get("location")).toBe("http://localhost:3000/");
 
-    const studentEvalPage = new NextRequest("http://localhost:3000/evaluator", {
-      headers: { cookie: `hackeval_session=${studentToken}` },
-    });
-    const resEvalPage = proxy(studentEvalPage);
-    expect(resEvalPage.status).toBe(307);
-    expect(resEvalPage.headers.get("location")).toBe("http://localhost:3000/");
-
     const studentAdminApi = new NextRequest("http://localhost:3000/api/database", {
       headers: { cookie: `hackeval_session=${studentToken}` },
     });
     expect(proxy(studentAdminApi).status).toBe(403);
-
-    const studentEvalApi = new NextRequest(
-      "http://localhost:3000/api/evaluator/workspace",
-      {
-        headers: { cookie: `hackeval_session=${studentToken}` },
-      }
-    );
-    expect(proxy(studentEvalApi).status).toBe(403);
 
     const unauthApi = new NextRequest("http://localhost:3000/api/config/test", {
       method: "POST",
     });
     expect(proxy(unauthApi).status).toBe(401);
 
-    const evalOnAdmin = new NextRequest("http://localhost:3000/admin", {
-      headers: { cookie: `hackeval_session=${evalToken}` },
+    const adminOnAdmin = new NextRequest("http://localhost:3000/admin", {
+      headers: { cookie: `hackeval_session=${adminToken}` },
     });
-    const resEvalOnAdmin = proxy(evalOnAdmin);
-    expect(resEvalOnAdmin.status).toBe(307);
-    expect(resEvalOnAdmin.headers.get("location")).toBe(
-      "http://localhost:3000/evaluator"
-    );
+    expect(proxy(adminOnAdmin).status).toBe(200);
 
     const proxiedReq = new NextRequest("http://127.0.0.1:10000/admin", {
       headers: {
@@ -401,7 +382,7 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
     }
   });
 
-  it("never fakes OTP delivery success in production/Vercel when SMTP or Twilio is missing", async () => {
+  it("never fakes OTP delivery success in production/Vercel when AgentMail, SMTP or Twilio is missing", async () => {
     const env = process.env as Record<string, string | undefined>;
     const prevNodeEnv = env.NODE_ENV;
     const prevVercel = env.VERCEL;
@@ -412,6 +393,8 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
       githubToken: "",
       browserlessToken: "",
       n8nWebhookUrl: "",
+      agentmailApiKey: "",
+      agentmailInboxId: "",
       smtpHost: "smtp.gmail.com",
       smtpPort: 465,
       smtpUser: "",
@@ -436,7 +419,7 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
       });
       expect(emailFail.delivered).toBe(false);
       expect(emailFail.notConfigured).toBe(true);
-      expect(emailFail.provider).toBe("gmail-smtp");
+      expect(emailFail.provider).toBe("agentmail");
 
       const smsFail = await deliverOtpCode({
         cfg: emptyCfg,

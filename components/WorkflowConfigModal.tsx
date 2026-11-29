@@ -27,12 +27,12 @@ const FIXED_ITEMS = [
     fix: "Removed Drive screenshot nodes (13a/13b) and aligned validation with GitHub + Live URL evidence.",
   },
   {
-    issue: "2FA Gmail & Phone OTP",
-    fix: "Added 6-digit salted-hash OTP delivery via Gmail SMTP (TLS) & Twilio SMS across portals.",
+    issue: "2FA Email & Phone OTP",
+    fix: "Added 6-digit salted-hash OTP delivery via AgentMail, Gmail SMTP (TLS) & Twilio SMS.",
   },
   {
     issue: "Strict Role Isolation",
-    fix: "Proxy edge + API RBAC lock prevents students from accessing Admin or Teacher routes.",
+    fix: "Proxy edge + API RBAC lock prevents students from accessing Admin routes or staff APIs.",
   },
   {
     issue: "Zero Fake Data Policy",
@@ -55,6 +55,10 @@ export function WorkflowConfigModal({
   const [n8nWebhookUrl, setN8nWebhookUrl] = useState(config.n8nWebhookUrl || "");
 
   // OTP Delivery Config
+  const [agentmailApiKey, setAgentmailApiKey] = useState("");
+  const [agentmailInboxId, setAgentmailInboxId] = useState(
+    config.agentmailInboxId || ""
+  );
   const [smtpHost, setSmtpHost] = useState(config.smtpHost || "smtp.gmail.com");
   const [smtpPort, setSmtpPort] = useState(String(config.smtpPort || 465));
   const [smtpUser, setSmtpUser] = useState(config.smtpUser || "");
@@ -84,6 +88,7 @@ export function WorkflowConfigModal({
       const payload: Record<string, string | number> = {
         geminiModel,
         n8nWebhookUrl,
+        agentmailInboxId,
         smtpHost,
         smtpPort: Number(smtpPort) || 465,
         smtpUser,
@@ -92,6 +97,7 @@ export function WorkflowConfigModal({
       if (geminiApiKey.trim()) payload.geminiApiKey = geminiApiKey.trim();
       if (githubToken.trim()) payload.githubToken = githubToken.trim();
       if (browserlessToken.trim()) payload.browserlessToken = browserlessToken.trim();
+      if (agentmailApiKey.trim()) payload.agentmailApiKey = agentmailApiKey.trim();
       if (smtpPass.trim()) payload.smtpPass = smtpPass.trim();
       if (twilioAccountSid.trim()) payload.twilioAccountSid = twilioAccountSid.trim();
       if (twilioAuthToken.trim()) payload.twilioAuthToken = twilioAuthToken.trim();
@@ -113,6 +119,7 @@ export function WorkflowConfigModal({
       setGeminiApiKey("");
       setGithubToken("");
       setBrowserlessToken("");
+      setAgentmailApiKey("");
       setSmtpPass("");
       setTwilioAccountSid("");
       setTwilioAuthToken("");
@@ -163,10 +170,10 @@ export function WorkflowConfigModal({
                 id="wf-config-title"
                 className="text-base font-semibold text-slate-900"
               >
-                API Integrations & Gmail/Phone OTP Config
+                API Integrations & Email/Phone OTP Config
               </h2>
               <p className="text-xs text-slate-600">
-                Test live external endpoints or connect Gemini, GitHub, Gmail SMTP & Twilio SMS.
+                Test live external endpoints or connect AgentMail, Gmail SMTP, Twilio SMS, Gemini & GitHub.
               </p>
             </div>
           </div>
@@ -198,7 +205,7 @@ export function WorkflowConfigModal({
                 ) : (
                   <Activity className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                Test All 6 Connections
+                Test All 7 Connections
               </button>
             </div>
 
@@ -291,12 +298,40 @@ export function WorkflowConfigModal({
             <div className="space-y-3">
               <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <Mail className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                Gmail SMTP & Twilio SMS (OTP Delivery)
+                AgentMail (Zero-SMTP OTP), Gmail SMTP & Twilio SMS
               </h3>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
+                  <label htmlFor="cfg-agentmail-key" className="block text-xs font-medium text-slate-700">
+                    AgentMail API Key {config.hasAgentmailKey ? "(Configured)" : "(Recommended — Free)"}
+                  </label>
+                  <input
+                    id="cfg-agentmail-key"
+                    type="password"
+                    value={agentmailApiKey}
+                    onChange={(e) => setAgentmailApiKey(e.target.value)}
+                    placeholder="am_... (or attach AgentMail in Vercel)"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cfg-agentmail-inbox" className="block text-xs font-medium text-slate-700">
+                    AgentMail Inbox Address (Optional)
+                  </label>
+                  <input
+                    id="cfg-agentmail-inbox"
+                    type="email"
+                    value={agentmailInboxId}
+                    onChange={(e) => setAgentmailInboxId(e.target.value)}
+                    placeholder="Auto-created if blank (e.g. hackeval@agentmail.to)"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
+
+                <div>
                   <label htmlFor="cfg-smtp-host" className="block text-xs font-medium text-slate-700">
-                    SMTP Host & Port
+                    SMTP Host & Port (Fallback)
                   </label>
                   <div className="mt-1.5 flex gap-2">
                     <input
