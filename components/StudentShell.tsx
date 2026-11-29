@@ -160,6 +160,13 @@ export function StudentShell({
     }
   }
 
+  const activeChannel: OtpChannel =
+    otpChannels.emailReady && !otpChannels.phoneReady
+      ? "email"
+      : !otpChannels.emailReady && otpChannels.phoneReady
+        ? "phone"
+        : channel;
+
   async function handleSendOtp(e: React.FormEvent) {
     e.preventDefault();
     setAuthLoading(true);
@@ -170,7 +177,7 @@ export function StudentShell({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           role: "student",
-          channel,
+          channel: activeChannel,
           name: studentName.trim(),
           contact: contact.trim(),
         }),
@@ -489,40 +496,54 @@ export function StudentShell({
                 </div>
               )}
 
-              <div className="glass-pill grid grid-cols-2 gap-1 rounded-full p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChannel("email");
-                    setContact("");
-                    setAuthError("");
-                  }}
-                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
-                    channel === "email"
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "text-slate-700 hover:text-slate-950"
-                  }`}
-                >
-                  <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                  Gmail / Email
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChannel("phone");
-                    setContact("");
-                    setAuthError("");
-                  }}
-                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
-                    channel === "phone"
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "text-slate-700 hover:text-slate-950"
-                  }`}
-                >
-                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                  Mobile Number
-                </button>
-              </div>
+              {otpChannels.phoneReady && otpChannels.emailReady ? (
+                <div className="glass-pill grid grid-cols-2 gap-1 rounded-full p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChannel("email");
+                      setContact("");
+                      setAuthError("");
+                    }}
+                    className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                      activeChannel === "email"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-700 hover:text-slate-950"
+                    }`}
+                  >
+                    <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                    Gmail / Email
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChannel("phone");
+                      setContact("");
+                      setAuthError("");
+                    }}
+                    className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                      activeChannel === "phone"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-700 hover:text-slate-950"
+                    }`}
+                  >
+                    <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                    Mobile Number
+                  </button>
+                </div>
+              ) : otpChannels.emailReady ? (
+                <div className="glass-subwidget flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-medium text-emerald-800">
+                  <Mail className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <span>
+                    Email OTP Active — 6-digit code sent via Gmail/Email. (For mobile number login, use Password in Sign In / Sign Up above.)
+                  </span>
+                </div>
+              ) : otpChannels.phoneReady ? (
+                <div className="glass-subwidget flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-medium text-emerald-800">
+                  <Phone className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <span>Mobile SMS OTP Active — enter your number with +91 below.</span>
+                </div>
+              ) : null}
 
               <div>
                 <label
@@ -547,29 +568,29 @@ export function StudentShell({
                   htmlFor="stu-contact"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  {channel === "email" ? "Gmail / Email Address *" : "Mobile Number (with +91) *"}
+                  {activeChannel === "email" ? "Gmail / Email Address *" : "Mobile Number (with +91) *"}
                 </label>
                 <input
                   id="stu-contact"
-                  type={channel === "email" ? "email" : "tel"}
+                  type={activeChannel === "email" ? "email" : "tel"}
                   required
                   value={contact}
                   onChange={(e) => setContact(e.target.value)}
                   placeholder={
-                    channel === "email" ? "student@gmail.com" : "+919876543210"
+                    activeChannel === "email" ? "student@gmail.com" : "+919876543210"
                   }
                   className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
                 />
               </div>
 
-              {((channel === "email" && !otpChannels.emailReady) ||
-                (channel === "phone" && !otpChannels.phoneReady)) && (
+              {((activeChannel === "email" && !otpChannels.emailReady) ||
+                (activeChannel === "phone" && !otpChannels.phoneReady)) && (
                 <div
                   role="status"
                   className="rounded-2xl border border-amber-400/60 bg-amber-50/90 px-4 py-3 text-[11px] text-amber-950"
                 >
-                  {channel === "email"
-                    ? "Gmail OTP is not configured yet — use Sign Up / Sign In with Password above until Organizer sets Gmail SMTP."
+                  {activeChannel === "email"
+                    ? "Email OTP is not configured yet — use Sign Up / Sign In with Password above until Organizer connects AgentMail or Gmail SMTP."
                     : "Mobile SMS OTP (Twilio) is not configured yet — use Sign Up / Sign In with Password above."}
                 </div>
               )}

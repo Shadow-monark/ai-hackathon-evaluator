@@ -123,6 +123,13 @@ export function AdminShell({
     }
   }
 
+  const activeChannel: OtpChannel =
+    otpChannels.emailReady && !otpChannels.phoneReady
+      ? "email"
+      : !otpChannels.emailReady && otpChannels.phoneReady
+        ? "phone"
+        : channel;
+
   async function handleLoginStep1(e: React.FormEvent) {
     e.preventDefault();
     setAuthLoading(true);
@@ -131,7 +138,7 @@ export function AdminShell({
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: "admin", channel, password }),
+        body: JSON.stringify({ role: "admin", channel: activeChannel, password }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -359,32 +366,44 @@ export function AdminShell({
                 </div>
               )}
 
-              <div className="glass-pill grid grid-cols-2 gap-1 rounded-full p-1">
-                <button
-                  type="button"
-                  onClick={() => setChannel("email")}
-                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
-                    channel === "email"
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "text-slate-700"
-                  }`}
-                >
-                  <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                  OTP to Gmail
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChannel("phone")}
-                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
-                    channel === "phone"
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "text-slate-700"
-                  }`}
-                >
-                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                  OTP to Phone
-                </button>
-              </div>
+              {otpChannels.phoneReady && otpChannels.emailReady ? (
+                <div className="glass-pill grid grid-cols-2 gap-1 rounded-full p-1">
+                  <button
+                    type="button"
+                    onClick={() => setChannel("email")}
+                    className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                      activeChannel === "email"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-700"
+                    }`}
+                  >
+                    <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                    OTP to Gmail
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChannel("phone")}
+                    className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                      activeChannel === "phone"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-700"
+                    }`}
+                  >
+                    <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                    OTP to Phone
+                  </button>
+                </div>
+              ) : otpChannels.emailReady ? (
+                <div className="glass-subwidget flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-medium text-emerald-800">
+                  <Mail className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <span>Email 2FA OTP Active — 6-digit code will be sent to your Admin Email.</span>
+                </div>
+              ) : otpChannels.phoneReady ? (
+                <div className="glass-subwidget flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-medium text-emerald-800">
+                  <Phone className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <span>Phone 2FA OTP Active — 6-digit code will be sent via SMS.</span>
+                </div>
+              ) : null}
 
               <div>
                 <label htmlFor="admin-login-pass" className="block text-xs font-semibold text-slate-700">
@@ -401,15 +420,15 @@ export function AdminShell({
                 />
               </div>
 
-              {((channel === "email" && !otpChannels.emailReady) ||
-                (channel === "phone" && !otpChannels.phoneReady)) && (
+              {((activeChannel === "email" && !otpChannels.emailReady) ||
+                (activeChannel === "phone" && !otpChannels.phoneReady)) && (
                 <div
                   role="status"
                   className="rounded-2xl border border-amber-400/60 bg-amber-50/90 px-4 py-3 text-[11px] text-amber-950"
                 >
-                  {channel === "email"
-                    ? "Gmail SMTP is not configured yet — add SMTP_USER & SMTP_PASS (16-char Gmail App Password) in Vercel Environment Variables and redeploy to receive Admin OTP emails."
-                    : "Twilio SMS is not configured yet — switch to OTP to Gmail or configure TWILIO_* in Vercel Environment Variables."}
+                  {activeChannel === "email"
+                    ? "Email OTP is not configured yet — connect AgentMail or add SMTP_USER & SMTP_PASS in Vercel Environment Variables and redeploy."
+                    : "Twilio SMS is not configured yet — configure TWILIO_* in Vercel Environment Variables."}
                 </div>
               )}
 

@@ -82,7 +82,9 @@ export function OtpVerifyStep({
         <p className="mt-1 text-[11px] text-slate-600">
           {challenge.provider === "server-console"
             ? "AgentMail / Gmail SMTP / Twilio SMS is not configured yet — check server logs or ask your Admin to connect OTP delivery."
-            : `Delivered via ${challenge.provider}. Valid for 5 minutes.`}
+            : challenge.provider === "agentmail"
+              ? "Delivered via AgentMail. Valid for 5 minutes (also check Spam or Updates folder if needed)."
+              : `Delivered via ${challenge.provider}. Valid for 5 minutes.`}
         </p>
       </div>
 
