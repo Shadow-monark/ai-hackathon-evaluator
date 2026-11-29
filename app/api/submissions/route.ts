@@ -10,15 +10,12 @@ import {
   toPublicLeaderboard,
 } from "@/lib/storage";
 import {
-  createStudentSessionPayload,
-  getServerSession,
-  issueSessionCookie,
   registerOrVerifyTeamPasscode,
   requireApiAuth,
 } from "@/lib/security/auth";
+import { parseJsonBody } from "@/lib/security/http";
 import { assertSafeExternalUrl, safeExternalFetch } from "@/lib/security/network";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
-import { assertSameOrigin } from "@/lib/security/validate";
 import type { SubmissionInput, SubmissionRow } from "@/lib/types";
 
 export async function GET() {
@@ -31,42 +28,31 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  if (!assertSameOrigin(req)) {
-    return NextResponse.json(
-      { ok: false, error: "Cross-origin submission blocked" },
-      { status: 403 }
-    );
-  }
+  // Require OTP-verified Student session (or Admin) before accepting submissions
+  const auth = await requireApiAuth(req, ["student", "admin"]);
+  if (!auth.ok) return auth.response;
 
   const ip = getClientIp(req);
   const rl = checkRateLimit({
     scope: "student-submit",
-    key: ip,
+    key: `${auth.session.sub}:${ip}`,
     maxRequests: 15,
     windowMs: 5 * 60 * 1000,
   });
   if (!rl.allowed) {
     return NextResponse.json(
-      { ok: false, error: "Too many submissions from your connection. Try again soon." },
+      { ok: false, error: "Too many submissions. Please try again later." },
       { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 
-  let payload: Partial<SubmissionInput> & {
-    teamPasscode?: string;
-    allowIncomplete?: boolean;
-  };
-  try {
-    payload = (await req.json()) as typeof payload;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody<
+    Partial<SubmissionInput> & { teamPasscode?: string; allowIncomplete?: boolean }
+  >(req);
+  if (!parsed.ok) return parsed.response;
 
-  const session = await getServerSession();
-  if (payload.allowIncomplete && session?.role !== "admin") {
+  const payload = parsed.data;
+  if (payload.allowIncomplete && auth.session.role !== "admin") {
     return NextResponse.json(
       { ok: false, error: "Incomplete submission bypass is forbidden" },
       { status: 403 }
@@ -120,38 +106,48 @@ export async function POST(req: Request) {
   }
 
   const currentDb = await readDatabase();
-  const isExistingTeam = currentDb.submissions.some(
-    (s) => s.Team_ID === teamId
-  );
-  const passcode = String(payload.teamPasscode ?? "").trim();
-  const isAuthorizedSession =
-    session?.role === "admin" ||
-    (session?.role === "student" && session.sub === teamId);
+  const prevTeam = currentDb.submissions.find((s) => s.Team_ID === teamId) ?? null;
+  const callerContact = auth.session.verifiedContact || auth.session.sub;
 
-  const passcodeCheck = await registerOrVerifyTeamPasscode({
-    teamId,
-    passcode,
-    isExistingTeam,
-    isAdminOverride: isAuthorizedSession && !passcode,
-  });
-
-  if (!passcodeCheck.ok) {
+  if (
+    prevTeam &&
+    auth.session.role !== "admin" &&
+    prevTeam.Owner_Contact &&
+    prevTeam.Owner_Contact !== callerContact
+  ) {
     await mutateDatabase((db) => {
       appendAuditLog(db, {
-        actorRole: session?.role ?? "anonymous",
-        actorId: teamId,
-        action: isExistingTeam ? "TEAM_RESUBMIT_DENIED" : "TEAM_SUBMIT_DENIED",
+        actorRole: auth.session.role,
+        actorId: callerContact,
+        action: "TEAM_HIJACK_BLOCKED",
         target: teamId,
         outcome: "denied",
-        detail: passcodeCheck.error || "Team passcode check failed",
+        detail: `Verified contact ${callerContact} attempted to overwrite ${teamId}`,
       });
     });
     return NextResponse.json(
       {
         ok: false,
+        error: "Forbidden: this Team ID belongs to another verified student account",
+      },
+      { status: 403 }
+    );
+  }
+
+  const passcode = String(payload.teamPasscode ?? "").trim();
+  const passcodeCheck = await registerOrVerifyTeamPasscode({
+    teamId,
+    passcode,
+    isExistingTeam: Boolean(prevTeam),
+    isAdminOverride: auth.session.role === "admin",
+  });
+  if (!passcodeCheck.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
         error: passcodeCheck.error || "Team passcode verification failed",
       },
-      { status: isExistingTeam ? 403 : 422 }
+      { status: prevTeam ? 403 : 422 }
     );
   }
 
@@ -166,6 +162,7 @@ export async function POST(req: Request) {
       Team_ID: teamId,
       Submission_Version: version,
       Submission_ID: `${teamId}_v${version}`,
+      Owner_Contact: prev?.Owner_Contact || callerContact,
       Evaluation_Status: "Pending",
       Processing_Attempts: prev ? prev.Processing_Attempts : 0,
       QA_Status: "",
@@ -202,8 +199,8 @@ export async function POST(req: Request) {
     db.leaderboard = leaderboard;
 
     appendAuditLog(db, {
-      actorRole: session?.role ?? "student",
-      actorId: teamId,
+      actorRole: auth.session.role,
+      actorId: callerContact,
       action: prev ? "TEAM_RESUBMITTED" : "TEAM_SUBMITTED",
       target: row.Submission_ID,
       outcome: "success",
@@ -213,7 +210,6 @@ export async function POST(req: Request) {
     return row;
   });
 
-  // Forward to SSRF-validated n8n webhook if configured
   let n8nForwarded = false;
   let n8nWarning = "";
   const cfg = await readConfig();
@@ -230,15 +226,13 @@ export async function POST(req: Request) {
         { allowLocalhost: true, maxRedirects: 1 }
       );
       n8nForwarded = res.ok;
-      if (!res.ok) {
-        n8nWarning = `n8n webhook returned HTTP ${res.status}`;
-      }
+      if (!res.ok) n8nWarning = `n8n webhook returned HTTP ${res.status}`;
     } catch (err) {
       n8nWarning = `n8n webhook unreachable: ${err instanceof Error ? err.message : "error"}`;
     }
   }
 
-  const res = NextResponse.json(
+  return NextResponse.json(
     {
       ok: true,
       submission: saved,
@@ -250,31 +244,16 @@ export async function POST(req: Request) {
     },
     { status: 201 }
   );
-
-  // Set student cookie if caller isn't already logged in as Admin/Evaluator
-  if (!session || session.role === "student") {
-    const studentSession = await createStudentSessionPayload(
-      saved.Team_ID,
-      saved.Team_Name,
-      passcodeCheck.version ?? 1
-    );
-    await issueSessionCookie(res, req, studentSession);
-  }
-
-  return res;
 }
 
 export async function PATCH(req: Request) {
   const auth = await requireApiAuth(req, ["admin"]);
   if (!auth.ok) return auth.response;
 
-  let body: { teamId?: string };
-  try {
-    body = (await req.json()) as { teamId?: string };
-  } catch {
-    return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
-  }
-  const teamId = String(body.teamId ?? "").trim();
+  const parsed = await parseJsonBody<{ teamId?: string }>(req);
+  if (!parsed.ok) return parsed.response;
+
+  const teamId = String(parsed.data.teamId ?? "").trim();
   if (!teamId) {
     return NextResponse.json({ ok: false, error: "teamId required" }, { status: 400 });
   }

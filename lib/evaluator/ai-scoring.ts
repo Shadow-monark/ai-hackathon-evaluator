@@ -11,7 +11,7 @@ import type {
   WebsiteEvidence,
 } from "@/lib/types";
 
-export interface QaCheckOutput {
+interface QaCheckOutput {
   Deployment_Score: number;
   Frontend_Score: number;
   Backend_Score: number;
@@ -29,7 +29,7 @@ export interface QaCheckOutput {
   full_evaluation_payload: string;
 }
 
-export type EvaluatorRunOutcome =
+type EvaluatorRunOutcome =
   | {
       status: "ok";
       engineMode: "live-gemini";
@@ -93,7 +93,7 @@ export function classifyScore(score: number): string {
   return "Poor";
 }
 
-export async function callGemini(params: {
+async function callGemini(params: {
   apiKey: string;
   model: string;
   prompt: string;
@@ -121,32 +121,26 @@ export async function callGemini(params: {
     };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25000);
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 200)}`);
-    }
-    const json = (await res.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-    const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-    if (!text) {
-      throw new Error("Gemini returned empty response");
-    }
-    return text;
-  } finally {
-    clearTimeout(timer);
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 200)}`);
   }
+  const json = (await res.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+  if (!text) {
+    throw new Error("Gemini returned empty response");
+  }
+  return text;
 }
 
 function scorePromptMetric(
@@ -166,7 +160,7 @@ function scorePromptMetric(
   return clamp(score, 0, maxScore);
 }
 
-export function buildDeterministicClearBreakdown(
+function buildDeterministicClearBreakdown(
   prompt: string,
   kind: "frontend" | "backend"
 ): ClearBreakdown {
@@ -259,7 +253,7 @@ export function buildDeterministicClearBreakdown(
   };
 }
 
-export function buildDeterministicClearAnalysis(
+function buildDeterministicClearAnalysis(
   fePrompt: string,
   bePrompt: string
 ): ClearAnalysisResult {
@@ -536,7 +530,7 @@ export function computeQaAndTotals(params: {
   };
 }
 
-export function buildHtmlReportEnvelope(params: {
+function buildHtmlReportEnvelope(params: {
   teamId: string;
   teamName: string;
   projectTitle: string;

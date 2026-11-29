@@ -1,5 +1,7 @@
 export type UserRole = "admin" | "evaluator" | "student";
 
+export type OtpChannel = "email" | "phone";
+
 export type EvaluationStatus =
   | ""
   | "Pending"
@@ -26,6 +28,7 @@ export interface SessionPayload {
   sub: string;
   role: UserRole;
   name: string;
+  verifiedContact?: string;
   tokenVersion: number;
   iat: number;
   exp: number;
@@ -35,6 +38,7 @@ export interface EvaluatorAccount {
   id: string;
   name: string;
   email: string;
+  phone: string;
   department: string;
   specialty: string;
   active: boolean;
@@ -185,6 +189,7 @@ export interface SubmissionInput {
 export interface SubmissionRow extends SubmissionInput {
   Submission_ID: string;
   Submission_Version: string;
+  Owner_Contact?: string;
   Evaluation_Status: EvaluationStatus;
   Processing_Attempts: number;
   QA_Status: QaStatus;
@@ -319,6 +324,13 @@ export interface RuntimeConfig {
   githubToken: string;
   browserlessToken: string;
   n8nWebhookUrl: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  smtpPass: string;
+  twilioAccountSid: string;
+  twilioAuthToken: string;
+  twilioFromNumber: string;
 }
 
 export interface PublicConfigStatus {
@@ -328,10 +340,16 @@ export interface PublicConfigStatus {
   hasGithubToken: boolean;
   hasBrowserlessToken: boolean;
   n8nWebhookUrl: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  hasSmtpPass: boolean;
+  hasTwilioConfig: boolean;
+  twilioFromNumber: string;
 }
 
 export interface ConnectionCheckItem {
-  service: "gemini" | "github" | "browserless" | "n8n";
+  service: "gemini" | "github" | "browserless" | "n8n" | "gmail-smtp" | "twilio-sms";
   configured: boolean;
   ok: boolean;
   status: string;
@@ -345,6 +363,16 @@ export interface EvaluatorWorkspacePayload {
   teams: SubmissionRow[];
   myEvaluations: TeacherEvaluation[];
   availableReportTeamIds: string[];
+}
+
+export interface TeamTeacherFeedback {
+  evaluatorName: string;
+  totalScore: number;
+  recommendation: TeacherRecommendation;
+  strengths: string;
+  improvements: string;
+  comments: string;
+  submittedAt: string;
 }
 
 export interface MasterDatabase {

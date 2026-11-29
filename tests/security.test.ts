@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { NextRequest } from "next/server";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   hashSecret,
   signToken,
@@ -6,6 +9,12 @@ import {
   verifySecret,
   verifyToken,
 } from "@/lib/security/crypto";
+import {
+  prepareAdminOtpChallenge,
+  prepareStudentOtpChallenge,
+  setupInitialAdmin,
+  verifyOtpChallenge,
+} from "@/lib/security/auth";
 import {
   assertSafeExternalUrl,
   isPrivateOrReservedIp,
@@ -19,8 +28,12 @@ import {
   clampFiniteScore,
   escapeCsvCell,
   isSafeHttpUrlString,
+  isValidPhoneNumber,
   isValidTeamId,
+  maskContact,
+  normalizePhoneNumber,
 } from "@/lib/security/validate";
+import { proxy } from "@/proxy";
 
 describe("GRAVITAS Security: cryptography & signed sessions", () => {
   it("hashes and verifies secrets with per-secret random salts", () => {
@@ -173,5 +186,176 @@ describe("GRAVITAS Security: SSRF, XSS, CSV injection, CSRF & rate limiting", ()
     });
     expect(blocked.allowed).toBe(false);
     expect(blocked.retryAfterSec).toBeGreaterThan(0);
+  });
+
+  it("validates, normalizes, and masks Gmail and phone contacts cleanly", () => {
+    expect(normalizePhoneNumber("+91 98765-43210")).toBe("+919876543210");
+    expect(isValidPhoneNumber("+91 98765 43210")).toBe(true);
+    expect(isValidPhoneNumber("12345")).toBe(false);
+    expect(maskContact("student@gmail.com")).toBe("st***@gmail.com");
+    expect(maskContact("+919876543210")).toBe("+91****210");
+  });
+});
+
+describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
+  const authPath = path.join(process.cwd(), "data", "auth.json");
+  let originalAuthRaw: string | null = null;
+
+  beforeAll(() => {
+    if (fs.existsSync(authPath)) {
+      originalAuthRaw = fs.readFileSync(authPath, "utf-8");
+    }
+  });
+
+  afterAll(() => {
+    if (originalAuthRaw !== null) {
+      fs.mkdirSync(path.dirname(authPath), { recursive: true });
+      fs.writeFileSync(authPath, originalAuthRaw, "utf-8");
+    } else if (fs.existsSync(authPath)) {
+      fs.rmSync(authPath, { force: true });
+    }
+  });
+
+  beforeEach(() => {
+    fs.mkdirSync(path.dirname(authPath), { recursive: true });
+    if (fs.existsSync(authPath)) {
+      fs.rmSync(authPath, { force: true });
+    }
+  });
+
+  it("verifies single-use OTP, blocks replay, rejects cross-role forgery, and burns challenge after 5 bad guesses", async () => {
+    const stuChallenge = await prepareStudentOtpChallenge({
+      name: "Aarav",
+      channel: "email",
+      contact: "aarav@gmail.com",
+    });
+    expect(stuChallenge.ok).toBe(true);
+    if (!stuChallenge.ok) return;
+
+    // Cross-role replay blocked with 403
+    const crossRole = await verifyOtpChallenge({
+      challengeId: stuChallenge.challengeId,
+      code: stuChallenge.code,
+      expectedRole: "admin",
+    });
+    expect(crossRole.ok).toBe(false);
+    if (!crossRole.ok) {
+      expect(crossRole.status).toBe(403);
+    }
+
+    // Valid verification creates student session bound to verifiedContact
+    const verified = await verifyOtpChallenge({
+      challengeId: stuChallenge.challengeId,
+      code: stuChallenge.code,
+      expectedRole: "student",
+    });
+    expect(verified.ok).toBe(true);
+    if (verified.ok) {
+      expect(verified.session.role).toBe("student");
+      expect(verified.session.verifiedContact).toBe("aarav@gmail.com");
+    }
+
+    // Single-use replay rejected
+    const replay = await verifyOtpChallenge({
+      challengeId: stuChallenge.challengeId,
+      code: stuChallenge.code,
+      expectedRole: "student",
+    });
+    expect(replay.ok).toBe(false);
+
+    // Brute-force lockout after 5 wrong guesses burns challenge even for real code
+    const setup = await setupInitialAdmin({
+      name: "Root Admin",
+      email: "admin@gmail.com",
+      phone: "+919876543210",
+      password: "AdminStrong#2026",
+    });
+    expect(setup.ok).toBe(true);
+
+    const adminCh = await prepareAdminOtpChallenge({
+      password: "AdminStrong#2026",
+      channel: "phone",
+    });
+    expect(adminCh.ok).toBe(true);
+    if (!adminCh.ok) return;
+
+    for (let i = 0; i < 5; i += 1) {
+      const bad = await verifyOtpChallenge({
+        challengeId: adminCh.challengeId,
+        code: "000000",
+        expectedRole: "admin",
+      });
+      expect(bad.ok).toBe(false);
+    }
+    const postLockout = await verifyOtpChallenge({
+      challengeId: adminCh.challengeId,
+      code: adminCh.code,
+      expectedRole: "admin",
+    });
+    expect(postLockout.ok).toBe(false);
+  });
+
+  it("blocks student session cookies from /admin, /evaluator, and protected staff APIs at edge proxy", () => {
+    const secret = "proxy-test-secret-0123456789abcdef";
+    const studentToken = signToken(
+      {
+        sub: "stu:riya@gmail.com",
+        name: "Riya",
+        role: "student",
+        verifiedContact: "riya@gmail.com",
+        exp: Date.now() + 60_000,
+      },
+      secret
+    );
+    const evalToken = signToken(
+      {
+        sub: "EV-101",
+        name: "Dr. Meera",
+        role: "evaluator",
+        exp: Date.now() + 60_000,
+      },
+      secret
+    );
+
+    const studentAdminPage = new NextRequest("http://localhost:3000/admin", {
+      headers: { cookie: `hackeval_session=${studentToken}` },
+    });
+    const resAdminPage = proxy(studentAdminPage);
+    expect(resAdminPage.status).toBe(307);
+    expect(resAdminPage.headers.get("location")).toBe("http://localhost:3000/");
+
+    const studentEvalPage = new NextRequest("http://localhost:3000/evaluator", {
+      headers: { cookie: `hackeval_session=${studentToken}` },
+    });
+    const resEvalPage = proxy(studentEvalPage);
+    expect(resEvalPage.status).toBe(307);
+    expect(resEvalPage.headers.get("location")).toBe("http://localhost:3000/");
+
+    const studentAdminApi = new NextRequest("http://localhost:3000/api/database", {
+      headers: { cookie: `hackeval_session=${studentToken}` },
+    });
+    expect(proxy(studentAdminApi).status).toBe(403);
+
+    const studentEvalApi = new NextRequest(
+      "http://localhost:3000/api/evaluator/workspace",
+      {
+        headers: { cookie: `hackeval_session=${studentToken}` },
+      }
+    );
+    expect(proxy(studentEvalApi).status).toBe(403);
+
+    const unauthApi = new NextRequest("http://localhost:3000/api/config/test", {
+      method: "POST",
+    });
+    expect(proxy(unauthApi).status).toBe(401);
+
+    const evalOnAdmin = new NextRequest("http://localhost:3000/admin", {
+      headers: { cookie: `hackeval_session=${evalToken}` },
+    });
+    const resEvalOnAdmin = proxy(evalOnAdmin);
+    expect(resEvalOnAdmin.status).toBe(307);
+    expect(resEvalOnAdmin.headers.get("location")).toBe(
+      "http://localhost:3000/evaluator"
+    );
   });
 });

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { approveFacultyReview } from "@/lib/evaluator/runner";
 import { requireApiAuth } from "@/lib/security/auth";
+import { parseJsonBody } from "@/lib/security/http";
 import {
   clampFiniteScore,
   isValidTeamId,
@@ -11,21 +12,15 @@ export async function POST(req: Request) {
   const auth = await requireApiAuth(req, ["admin"]);
   if (!auth.ok) return auth.response;
 
-  let body: {
+  const parsed = await parseJsonBody<{
     teamId?: string;
     facultyAdjustedScore?: number | string;
     reviewer?: string;
     facultyComments?: string;
-  };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+  }>(req);
+  if (!parsed.ok) return parsed.response;
 
+  const body = parsed.data;
   const teamId = sanitizeText(body.teamId, 32);
   const score = clampFiniteScore(body.facultyAdjustedScore, 0, 100);
   if (!isValidTeamId(teamId) || score === null) {

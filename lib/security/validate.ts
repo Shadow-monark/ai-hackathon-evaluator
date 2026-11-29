@@ -1,9 +1,10 @@
 /**
- * Browser-safe input validation, XSS URL guards, CSV neutralization, and CSRF checks.
+ * Browser-safe input validation, XSS URL guards, CSV neutralization, JSON helpers & CSRF checks.
  */
 
 const SAFE_ID_REGEX = /^[A-Za-z0-9_-]{2,32}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE_REGEX = /^\+?[1-9]\d{7,14}$/;
 
 export function isSafeHttpUrlString(raw: unknown): boolean {
   const s = String(raw ?? "").trim();
@@ -36,6 +37,30 @@ export function isValidEmail(email: unknown): boolean {
   return s.length <= 160 && EMAIL_REGEX.test(s);
 }
 
+export function normalizePhoneNumber(raw: unknown): string {
+  const cleaned = String(raw ?? "").replace(/[\s\-()]/g, "").trim();
+  return cleaned;
+}
+
+export function isValidPhoneNumber(phone: unknown): boolean {
+  const cleaned = normalizePhoneNumber(phone);
+  return PHONE_REGEX.test(cleaned);
+}
+
+export function maskContact(value: string): string {
+  const v = value.trim();
+  if (!v) return "";
+  if (v.includes("@")) {
+    const [local, domain] = v.split("@");
+    const head = local.slice(0, Math.min(2, local.length));
+    return `${head}***@${domain}`;
+  }
+  if (v.length >= 6) {
+    return `${v.slice(0, 3)}****${v.slice(-3)}`;
+  }
+  return "***";
+}
+
 export function clampFiniteScore(
   raw: unknown,
   min: number,
@@ -49,6 +74,15 @@ export function clampFiniteScore(
     return null;
   }
   return Number(n.toFixed(2));
+}
+
+export function parseJsonSafe<T>(raw: string | undefined): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -26,22 +26,13 @@ import type {
   TeacherRecommendation,
   WebsiteEvidence,
 } from "@/lib/types";
-import { isSafeHttpUrlString } from "@/lib/security/validate";
+import { isSafeHttpUrlString, parseJsonSafe } from "@/lib/security/validate";
 import { classifyScore } from "@/lib/evaluator/ai-scoring";
 
 interface EvaluatorPortalProps {
   workspace: EvaluatorWorkspacePayload;
   onWorkspaceUpdated: (updated: EvaluatorWorkspacePayload) => void;
   onOpenReport: (teamId: string) => void;
-}
-
-function parseSafe<T>(raw: string | undefined): T | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return null;
-  }
 }
 
 function PriorityBadge({ priority }: { priority: TeamAssignment["priority"] }) {
@@ -403,12 +394,12 @@ export function EvaluatorPortal({
     }
   }
 
-  const repoEvidence = parseSafe<RepoEvidence>(activeTeam?.Repo_Evidence_JSON);
-  const webEvidence = parseSafe<WebsiteEvidence>(
+  const repoEvidence = parseJsonSafe<RepoEvidence>(activeTeam?.Repo_Evidence_JSON);
+  const webEvidence = parseJsonSafe<WebsiteEvidence>(
     activeTeam?.Website_Evidence_JSON
   );
-  const feClear = parseSafe<ClearBreakdown>(activeTeam?.Frontend_CLEAR_JSON);
-  const beClear = parseSafe<ClearBreakdown>(activeTeam?.Backend_CLEAR_JSON);
+  const feClear = parseJsonSafe<ClearBreakdown>(activeTeam?.Frontend_CLEAR_JSON);
+  const beClear = parseJsonSafe<ClearBreakdown>(activeTeam?.Backend_CLEAR_JSON);
 
   return (
     <div className="space-y-6">

@@ -6,6 +6,7 @@ import {
   requireApiAuth,
   updateEvaluatorAccount,
 } from "@/lib/security/auth";
+import { parseJsonBody } from "@/lib/security/http";
 import {
   isValidEmail,
   isValidEvaluatorId,
@@ -28,26 +29,22 @@ export async function POST(req: Request) {
   const auth = await requireApiAuth(req, ["admin"]);
   if (!auth.ok) return auth.response;
 
-  let body: {
+  const parsed = await parseJsonBody<{
     id?: string;
     name?: string;
     email?: string;
+    phone?: string;
     department?: string;
     specialty?: string;
     passcode?: string;
-  };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+  }>(req);
+  if (!parsed.ok) return parsed.response;
 
+  const body = parsed.data;
   const id = sanitizeText(body.id, 24);
   const name = sanitizeText(body.name, 100);
   const email = sanitizeText(body.email, 160).toLowerCase();
+  const phone = sanitizeText(body.phone || "", 32);
   const department = sanitizeText(body.department || "Engineering", 80);
   const specialty = sanitizeText(body.specialty || "Full-Stack", 100);
   const passcode = String(body.passcode ?? "").trim();
@@ -69,7 +66,7 @@ export async function POST(req: Request) {
   }
   if (!isValidEmail(email)) {
     return NextResponse.json(
-      { ok: false, error: "Valid evaluator email is required" },
+      { ok: false, error: "Valid evaluator Gmail/email is required" },
       { status: 400 }
     );
   }
@@ -78,6 +75,7 @@ export async function POST(req: Request) {
     id,
     name,
     email,
+    phone,
     department,
     specialty,
     passcode,
@@ -112,23 +110,18 @@ export async function PATCH(req: Request) {
   const auth = await requireApiAuth(req, ["admin"]);
   if (!auth.ok) return auth.response;
 
-  let body: {
+  const parsed = await parseJsonBody<{
     id?: string;
     active?: boolean;
     name?: string;
+    phone?: string;
     department?: string;
     specialty?: string;
     newPasscode?: string;
-  };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+  }>(req);
+  if (!parsed.ok) return parsed.response;
 
+  const body = parsed.data;
   const id = sanitizeText(body.id, 24);
   if (!isValidEvaluatorId(id)) {
     return NextResponse.json(
@@ -141,6 +134,7 @@ export async function PATCH(req: Request) {
     id,
     active: typeof body.active === "boolean" ? body.active : undefined,
     name: body.name !== undefined ? sanitizeText(body.name, 100) : undefined,
+    phone: body.phone !== undefined ? sanitizeText(body.phone, 32) : undefined,
     department:
       body.department !== undefined ? sanitizeText(body.department, 80) : undefined,
     specialty:
@@ -180,17 +174,10 @@ export async function DELETE(req: Request) {
   const auth = await requireApiAuth(req, ["admin"]);
   if (!auth.ok) return auth.response;
 
-  let body: { id?: string };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody<{ id?: string }>(req);
+  if (!parsed.ok) return parsed.response;
 
-  const id = sanitizeText(body.id, 24);
+  const id = sanitizeText(parsed.data.id, 24);
   if (!isValidEvaluatorId(id)) {
     return NextResponse.json(
       { ok: false, error: "Valid Evaluator ID required" },

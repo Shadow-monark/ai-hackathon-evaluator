@@ -4,27 +4,21 @@ import { readConfig, readDatabase, toPublicLeaderboard } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
-export default async function Home({
-  searchParams,
-}: {
-  searchParams: Promise<{ view?: string }>;
-}) {
-  const resolved = await searchParams;
-  if (resolved.view === "admin") {
-    const { redirect } = await import("next/navigation");
-    redirect("/admin");
-  }
-
+export default async function Home() {
   const [db, cfg, session] = await Promise.all([
     readDatabase(),
     readConfig(),
     getServerSession(),
   ]);
 
-  const publicLeaderboard = toPublicLeaderboard(db);
+  const isStudent = session?.role === "student";
+  const studentContact = isStudent
+    ? session.verifiedContact || session.sub
+    : "";
+
   const mySubmission =
-    session?.role === "student"
-      ? db.submissions.find((s) => s.Team_ID === session.sub) ?? null
+    isStudent && studentContact
+      ? db.submissions.find((s) => s.Owner_Contact === studentContact) ?? null
       : null;
 
   const myAssignedTeachers = mySubmission
@@ -49,7 +43,16 @@ export default async function Home({
 
   return (
     <StudentShell
-      initialLeaderboard={publicLeaderboard}
+      initialSession={
+        isStudent && session
+          ? {
+              id: session.sub,
+              name: session.name,
+              verifiedContact: studentContact,
+            }
+          : null
+      }
+      initialLeaderboard={toPublicLeaderboard(db)}
       submittedCount={db.submissions.length}
       hasGeminiKey={Boolean(cfg.geminiApiKey)}
       initialUnlockedTeam={

@@ -1,26 +1,21 @@
 import { NextResponse } from "next/server";
 import {
-  createStudentSessionPayload,
-  getServerSession,
-  issueSessionCookie,
+  requireApiAuth,
   verifyTeamPasscodeOnly,
 } from "@/lib/security/auth";
+import { parseJsonBody } from "@/lib/security/http";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
-import { assertSameOrigin, sanitizeText } from "@/lib/security/validate";
+import { sanitizeText } from "@/lib/security/validate";
 import { readDatabase, recordAuditEvent } from "@/lib/storage";
 
 export async function POST(req: Request) {
-  if (!assertSameOrigin(req)) {
-    return NextResponse.json(
-      { ok: false, error: "Cross-origin lookup blocked" },
-      { status: 403 }
-    );
-  }
+  const auth = await requireApiAuth(req, ["student", "admin"]);
+  if (!auth.ok) return auth.response;
 
   const ip = getClientIp(req);
   const rl = checkRateLimit({
     scope: "student-lookup",
-    key: ip,
+    key: `${auth.session.sub}:${ip}`,
     maxRequests: 20,
     windowMs: 5 * 60 * 1000,
   });
@@ -31,48 +26,19 @@ export async function POST(req: Request) {
     );
   }
 
-  let body: { teamId?: string; teamPasscode?: string };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody<{
+    teamId?: string;
+    teamPasscode?: string;
+  }>(req);
+  if (!parsed.ok) return parsed.response;
 
-  const teamId = sanitizeText(body.teamId, 32);
-  const teamPasscode = String(body.teamPasscode ?? "").trim();
+  const teamId = sanitizeText(parsed.data.teamId, 32);
+  const teamPasscode = String(parsed.data.teamPasscode ?? "").trim();
   if (!teamId) {
     return NextResponse.json(
       { ok: false, error: "Team ID is required" },
       { status: 400 }
     );
-  }
-
-  const session = await getServerSession();
-  const sessionMatchesTeam =
-    session?.role === "admin" ||
-    (session?.role === "student" && session.sub === teamId);
-
-  let verifiedVersion = session?.tokenVersion ?? 1;
-  if (!sessionMatchesTeam) {
-    const passCheck = await verifyTeamPasscodeOnly(teamId, teamPasscode);
-    if (!passCheck.ok) {
-      await recordAuditEvent({
-        actorRole: "anonymous",
-        actorId: ip,
-        action: "TEAM_LOOKUP_DENIED",
-        target: teamId,
-        outcome: "denied",
-        detail: "Invalid Team ID or Team Access Passcode",
-      });
-      return NextResponse.json(
-        { ok: false, error: "Invalid Team ID or Team Access Passcode" },
-        { status: 401 }
-      );
-    }
-    verifiedVersion = passCheck.version ?? 1;
   }
 
   const db = await readDatabase();
@@ -82,6 +48,31 @@ export async function POST(req: Request) {
       { ok: false, error: "Team submission not found" },
       { status: 404 }
     );
+  }
+
+  const callerContact = auth.session.verifiedContact || auth.session.sub;
+  const isOwner =
+    auth.session.role === "admin" ||
+    (submission.Owner_Contact && submission.Owner_Contact === callerContact);
+
+  if (!isOwner) {
+    const passCheck = teamPasscode
+      ? await verifyTeamPasscodeOnly(teamId, teamPasscode)
+      : { ok: false };
+    if (!passCheck.ok) {
+      await recordAuditEvent({
+        actorRole: auth.session.role,
+        actorId: callerContact,
+        action: "TEAM_LOOKUP_DENIED",
+        target: teamId,
+        outcome: "denied",
+        detail: "Unauthorized lookup or incorrect Team Access Passcode",
+      });
+      return NextResponse.json(
+        { ok: false, error: "Invalid Team ID owner or Team Access Passcode" },
+        { status: 403 }
+      );
+    }
   }
 
   const teacherFeedback = db.teacherEvaluations
@@ -103,22 +94,11 @@ export async function POST(req: Request) {
       status: a.status,
     }));
 
-  const res = NextResponse.json({
+  return NextResponse.json({
     ok: true,
     submission,
     assignedTeachers,
     teacherFeedback,
     hasReport: Boolean(db.reports[teamId]),
   });
-
-  if (!sessionMatchesTeam) {
-    const studentSession = await createStudentSessionPayload(
-      submission.Team_ID,
-      submission.Team_Name,
-      verifiedVersion
-    );
-    await issueSessionCookie(res, req, studentSession);
-  }
-
-  return res;
 }

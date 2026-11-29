@@ -33,6 +33,7 @@ export function AdminMonitoringPanel({
   const [evId, setEvId] = useState("");
   const [evName, setEvName] = useState("");
   const [evEmail, setEvEmail] = useState("");
+  const [evPhone, setEvPhone] = useState("");
   const [evDept, setEvDept] = useState("");
   const [evSpec, setEvSpec] = useState("");
   const [evPass, setEvPass] = useState("");
@@ -93,6 +94,7 @@ export function AdminMonitoringPanel({
           id: evId.trim(),
           name: evName.trim(),
           email: evEmail.trim(),
+          phone: evPhone.trim(),
           department: evDept.trim() || "Engineering",
           specialty: evSpec.trim() || "Full-Stack",
           passcode: evPass.trim(),
@@ -109,6 +111,7 @@ export function AdminMonitoringPanel({
       setEvId("");
       setEvName("");
       setEvEmail("");
+      setEvPhone("");
       setEvDept("");
       setEvSpec("");
       setEvPass("");
@@ -366,14 +369,23 @@ export function AdminMonitoringPanel({
                 className="glass-input rounded-2xl px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400"
               />
             </div>
-            <input
-              type="email"
-              required
-              value={evEmail}
-              onChange={(e) => setEvEmail(e.target.value)}
-              placeholder="Email (verma@college.edu)"
-              className="glass-input w-full rounded-2xl px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400"
-            />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <input
+                type="email"
+                required
+                value={evEmail}
+                onChange={(e) => setEvEmail(e.target.value)}
+                placeholder="Gmail / Email (verma@gmail.com)"
+                className="glass-input rounded-2xl px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400"
+              />
+              <input
+                type="tel"
+                value={evPhone}
+                onChange={(e) => setEvPhone(e.target.value)}
+                placeholder="Phone (+919876543210, optional)"
+                className="glass-input rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900 placeholder-slate-400"
+              />
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <input
                 type="text"
@@ -468,7 +480,7 @@ export function AdminMonitoringPanel({
                           </span>
                         </div>
                         <p className="mt-0.5 text-[11px] text-slate-600">
-                          {ev.email} · {ev.department} ({ev.specialty})
+                          {ev.email}{ev.phone ? ` · ${ev.phone}` : ""} · {ev.department} ({ev.specialty})
                         </p>
                       </div>
 

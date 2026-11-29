@@ -27,8 +27,13 @@ import type {
   MasterDatabase,
   WorkflowRunLog,
 } from "@/lib/types";
-import { escapeCsvCell, isSafeHttpUrlString } from "@/lib/security/validate";
+import {
+  escapeCsvCell,
+  isSafeHttpUrlString,
+  parseJsonSafe,
+} from "@/lib/security/validate";
 import { AdminMonitoringPanel } from "@/components/AdminMonitoringPanel";
+import { StatusPill } from "@/components/StatusPill";
 
 export type AdminView =
   | "overview"
@@ -49,38 +54,6 @@ interface AdminConsoleProps {
   onClearDatabase: () => Promise<void>;
   onOpenReport: (teamId: string) => void;
   running: boolean;
-}
-
-function parseJsonObject<T>(raw: string): T | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return null;
-  }
-}
-
-function StatusBadge({ status }: { status: string }) {
-  const s = status || "Pending";
-  const cls =
-    s === "Evaluated" || s === "Approved" || s === "PASS"
-      ? "border-emerald-500/25 bg-emerald-500/12 text-emerald-800"
-      : s === "Review Required" ||
-          s === "Incomplete" ||
-          s === "REVIEW_REQUIRED" ||
-          s === "MISSING_ITEMS_ALERT" ||
-          s === "Pending Review" ||
-          s === "Missing Items Alert"
-        ? "border-amber-500/30 bg-amber-500/12 text-amber-800"
-        : s === "Failed"
-          ? "border-rose-500/30 bg-rose-500/12 text-rose-800"
-          : "border-sky-500/30 bg-sky-500/12 text-sky-800";
-
-  return (
-    <span className={`inline-flex items-center rounded-full border px-3 py-0.5 text-[11px] font-medium ${cls}`}>
-      {s}
-    </span>
-  );
 }
 
 export function AdminConsole({
@@ -402,7 +375,7 @@ export function AdminConsole({
                           </h3>
                           <p className="text-xs text-slate-600">{row.Team_Name}</p>
                         </div>
-                        <StatusBadge status={row.Evaluation_Status} />
+                        <StatusPill status={row.Evaluation_Status} />
                       </div>
 
                       <p className="mt-3 line-clamp-2 text-xs text-slate-600">
@@ -566,7 +539,7 @@ export function AdminConsole({
                           {item.Evidence_Notes}
                         </p>
                       </div>
-                      <StatusBadge status={item.Review_Status} />
+                      <StatusPill status={item.Review_Status} />
                     </div>
 
                     <div className="mt-4 grid gap-3 border-t border-white/60 pt-4 sm:grid-cols-4">
@@ -776,7 +749,7 @@ export function AdminConsole({
                   </summary>
                   <pre className="mt-3 max-h-60 overflow-auto rounded-2xl bg-white/80 p-3 font-mono text-[11px] text-slate-700">
                     {JSON.stringify(
-                      parseJsonObject(ev.Full_Evaluation_JSON) ??
+                      parseJsonSafe(ev.Full_Evaluation_JSON) ??
                         ev.Full_Evaluation_JSON,
                       null,
                       2
@@ -798,8 +771,8 @@ export function AdminConsole({
               </p>
             ) : (
               database.clearAnalysis.map((cl) => {
-                const fe = parseJsonObject<ClearBreakdown>(cl.Frontend_CLEAR_JSON);
-                const be = parseJsonObject<ClearBreakdown>(cl.Backend_CLEAR_JSON);
+                const fe = parseJsonSafe<ClearBreakdown>(cl.Frontend_CLEAR_JSON);
+                const be = parseJsonSafe<ClearBreakdown>(cl.Backend_CLEAR_JSON);
                 return (
                   <div
                     key={cl.Team_ID}

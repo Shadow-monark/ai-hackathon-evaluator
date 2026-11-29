@@ -25,9 +25,12 @@ export async function GET(
   }
 
   const db = await readDatabase();
+  const sub = db.submissions.find((s) => s.Team_ID === teamId);
   const allowed =
     session.role === "admin" ||
-    (session.role === "student" && session.sub === teamId) ||
+    (session.role === "student" &&
+      Boolean(sub?.Owner_Contact) &&
+      sub?.Owner_Contact === (session.verifiedContact || session.sub)) ||
     (session.role === "evaluator" &&
       db.assignments.some(
         (a) => a.teamId === teamId && a.evaluatorId === session.sub

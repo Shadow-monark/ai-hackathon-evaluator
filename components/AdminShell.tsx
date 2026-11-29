@@ -4,7 +4,6 @@ import { useCallback, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
-  ArrowLeft,
   Award,
   ClipboardCheck,
   Database,
@@ -14,6 +13,8 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Mail,
+  Phone,
   Settings2,
   ShieldAlert,
   ShieldCheck,
@@ -21,10 +22,12 @@ import {
 import type {
   EvaluatorAccount,
   MasterDatabase,
+  OtpChannel,
   PublicConfigStatus,
   WorkflowRunLog,
 } from "@/lib/types";
 import { AdminConsole, type AdminView } from "@/components/AdminConsole";
+import { OtpVerifyStep, type OtpChallengeState } from "@/components/OtpVerifyStep";
 import { ReportModal } from "@/components/ReportModal";
 import { WorkflowConfigModal } from "@/components/WorkflowConfigModal";
 
@@ -48,8 +51,14 @@ export function AdminShell({
   );
   const [setupRequired, setSetupRequired] = useState(initialSetupRequired);
 
+  // Setup & 2FA Auth State
   const [adminName, setAdminName] = useState("Super Admin");
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminPhone, setAdminPhone] = useState("");
+  const [smtpAppPass, setSmtpAppPass] = useState("");
   const [password, setPassword] = useState("");
+  const [channel, setChannel] = useState<OtpChannel>("email");
+  const [challenge, setChallenge] = useState<OtpChallengeState | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState("");
 
@@ -86,28 +95,71 @@ export function AdminShell({
     }
   }, []);
 
-  async function handleAuthSubmit(e: React.FormEvent) {
+  async function handleSetupSubmit(e: React.FormEvent) {
     e.preventDefault();
     setAuthLoading(true);
     setAuthError("");
     try {
-      const endpoint = setupRequired ? "/api/auth/setup" : "/api/auth/login";
-      const payload = setupRequired
-        ? { name: adminName.trim(), password }
-        : { role: "admin", password };
-
-      const res = await fetch(endpoint, {
+      const res = await fetch("/api/auth/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          name: adminName.trim(),
+          email: adminEmail.trim(),
+          phone: adminPhone.trim(),
+          password,
+          ...(adminEmail.trim() && smtpAppPass.trim()
+            ? { smtpUser: adminEmail.trim(), smtpPass: smtpAppPass.trim() }
+            : {}),
+        }),
       });
       const data = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || "Authentication failed");
+        throw new Error(data.error || "Admin setup failed");
       }
       setSetupRequired(false);
       setPassword("");
+      setSmtpAppPass("");
       await loadDatabase();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Setup failed");
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleLoginStep1(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthError("");
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "admin", channel, password }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        challengeId?: string;
+        channel?: OtpChannel;
+        provider?: string;
+        destinationMasked?: string;
+        error?: string;
+      };
+      if (
+        !res.ok ||
+        !data.challengeId ||
+        !data.channel ||
+        !data.destinationMasked
+      ) {
+        throw new Error(data.error || "Authentication failed");
+      }
+      setChallenge({
+        challengeId: data.challengeId,
+        channel: data.channel,
+        provider: data.provider || "server-console",
+        destinationMasked: data.destinationMasked,
+      });
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Login failed");
     } finally {
@@ -121,6 +173,7 @@ export function AdminShell({
     setConfig(null);
     setEvaluators([]);
     setPassword("");
+    setChallenge(null);
   }
 
   async function handleRunBatch(teamId?: string) {
@@ -185,33 +238,30 @@ export function AdminShell({
               <h1 className="text-lg font-bold text-slate-900">
                 {setupRequired
                   ? "Initial Super Admin Setup"
-                  : "HackEval Admin Sign In"}
+                  : "Admin 2FA Sign In"}
               </h1>
               <p className="text-xs text-slate-600">
                 {setupRequired
-                  ? "Set your private Super Admin password (min 8 chars) to lock this console."
-                  : "Protected control plane — authenticate to manage teams, teachers & keys."}
+                  ? "Register your Admin Gmail/Phone + Password to lock this studio."
+                  : "Password + 6-digit Gmail/Phone OTP required."}
               </p>
             </div>
           </div>
 
-          {authError && (
-            <div
-              role="alert"
-              className="mt-5 rounded-2xl border border-rose-400/50 bg-rose-50/85 px-4 py-3 text-xs text-rose-900"
-            >
-              {authError}
-            </div>
-          )}
-
-          <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
-            {setupRequired && (
-              <div>
-                <label
-                  htmlFor="admin-setup-name"
-                  className="block text-xs font-semibold text-slate-700"
+          {setupRequired ? (
+            <form onSubmit={handleSetupSubmit} className="mt-6 space-y-3.5">
+              {authError && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-rose-400/50 bg-rose-50/85 px-4 py-3 text-xs text-rose-900"
                 >
-                  Admin Display Name
+                  {authError}
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="admin-setup-name" className="block text-xs font-semibold text-slate-700">
+                  Admin Display Name *
                 </label>
                 <input
                   id="admin-setup-name"
@@ -219,52 +269,159 @@ export function AdminShell({
                   required
                   value={adminName}
                   onChange={(e) => setAdminName(e.target.value)}
-                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 text-xs text-slate-900"
+                  className="glass-input mt-1 w-full rounded-2xl px-4 py-2 text-xs text-slate-900"
                 />
               </div>
-            )}
 
-            <div>
-              <label
-                htmlFor="admin-auth-password"
-                className="block text-xs font-semibold text-slate-700"
+              <div>
+                <label htmlFor="admin-setup-email" className="block text-xs font-semibold text-slate-700">
+                  Admin Gmail / Email (for OTP)
+                </label>
+                <input
+                  id="admin-setup-email"
+                  type="email"
+                  value={adminEmail}
+                  onChange={(e) => setAdminEmail(e.target.value)}
+                  placeholder="admin@gmail.com"
+                  className="glass-input mt-1 w-full rounded-2xl px-4 py-2 font-mono text-xs text-slate-900 placeholder-slate-400"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="admin-setup-phone" className="block text-xs font-semibold text-slate-700">
+                  Admin Phone Number (optional, with +91)
+                </label>
+                <input
+                  id="admin-setup-phone"
+                  type="tel"
+                  value={adminPhone}
+                  onChange={(e) => setAdminPhone(e.target.value)}
+                  placeholder="+919876543210"
+                  className="glass-input mt-1 w-full rounded-2xl px-4 py-2 font-mono text-xs text-slate-900 placeholder-slate-400"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="admin-auth-password" className="block text-xs font-semibold text-slate-700">
+                  Create Super Admin Password * (min 8 chars)
+                </label>
+                <input
+                  id="admin-auth-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Strong password"
+                  className="glass-input mt-1 w-full rounded-2xl px-4 py-2 font-mono text-xs text-slate-900 placeholder-slate-400"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="admin-setup-smtp" className="block text-xs font-semibold text-slate-700">
+                  Gmail App Password (optional — enables live Gmail OTP emails right away)
+                </label>
+                <input
+                  id="admin-setup-smtp"
+                  type="password"
+                  value={smtpAppPass}
+                  onChange={(e) => setSmtpAppPass(e.target.value)}
+                  placeholder="16-char Google App Password"
+                  className="glass-input mt-1 w-full rounded-2xl px-4 py-2 font-mono text-xs text-slate-900 placeholder-slate-400"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:opacity-60"
               >
-                {setupRequired ? "Create Admin Password (min 8 chars)" : "Admin Password"}
-              </label>
-              <input
-                id="admin-auth-password"
-                type="password"
-                required
-                minLength={setupRequired ? 8 : 1}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter Admin password"
-                className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={authLoading}
-              className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:opacity-60"
-            >
-              {authLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <KeyRound className="h-4 w-4" aria-hidden="true" />
+                {authLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                )}
+                Initialize Admin Studio
+              </button>
+            </form>
+          ) : !challenge ? (
+            <form onSubmit={handleLoginStep1} className="mt-6 space-y-4">
+              {authError && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-rose-400/50 bg-rose-50/85 px-4 py-3 text-xs text-rose-900"
+                >
+                  {authError}
+                </div>
               )}
-              {setupRequired ? "Initialize Admin Account" : "Sign In to Admin Studio"}
-            </button>
-          </form>
 
-          <div className="mt-6 flex items-center justify-between border-t border-white/60 pt-4 text-xs">
-            <Link href="/" className="font-medium text-indigo-700 hover:underline">
-              ← Student Portal
-            </Link>
-            <Link href="/evaluator" className="font-medium text-emerald-700 hover:underline">
-              Evaluator Desk →
-            </Link>
-          </div>
+              <div className="glass-pill grid grid-cols-2 gap-1 rounded-full p-1">
+                <button
+                  type="button"
+                  onClick={() => setChannel("email")}
+                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                    channel === "email"
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "text-slate-700"
+                  }`}
+                >
+                  <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                  OTP to Gmail
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChannel("phone")}
+                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                    channel === "phone"
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "text-slate-700"
+                  }`}
+                >
+                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                  OTP to Phone
+                </button>
+              </div>
+
+              <div>
+                <label htmlFor="admin-login-pass" className="block text-xs font-semibold text-slate-700">
+                  Super Admin Password
+                </label>
+                <input
+                  id="admin-login-pass"
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter Admin password"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-indigo-500 disabled:opacity-60"
+              >
+                {authLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                )}
+                Verify Password & Send OTP
+              </button>
+            </form>
+          ) : (
+            <OtpVerifyStep
+              expectedRole="admin"
+              challenge={challenge}
+              onBack={() => setChallenge(null)}
+              onVerified={async () => {
+                setPassword("");
+                setChallenge(null);
+                await loadDatabase();
+              }}
+            />
+          )}
         </div>
       </div>
     );
@@ -328,7 +485,7 @@ export function AdminShell({
               className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-white/60"
             >
               <Settings2 className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
-              API & Keys
+              API & OTP Keys
             </button>
             <Link
               href="/evaluator"
@@ -336,13 +493,6 @@ export function AdminShell({
             >
               <ClipboardCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
               Evaluator Desk
-            </Link>
-            <Link
-              href="/"
-              className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-white/60"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
-              Student
             </Link>
             <button
               type="button"

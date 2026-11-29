@@ -103,6 +103,7 @@ export function validateSubmission(
     Backend_Prompt: bePrompt,
     Submission_ID: submissionId,
     Submission_Version: version,
+    Owner_Contact: raw.Owner_Contact ?? "",
     Evaluation_Status: raw.Evaluation_Status ?? "Pending",
     Processing_Attempts:
       Number(raw.Processing_Attempts || 0) + (incrementAttempt ? 1 : 0),

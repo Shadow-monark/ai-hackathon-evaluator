@@ -1,30 +1,28 @@
 import type { ConnectionCheckItem, RuntimeConfig } from "@/lib/types";
 import { assertSafeExternalUrl } from "@/lib/security/network";
+import { testSmtpConnection } from "@/lib/security/otp-delivery";
 
-async function timedFetch(
+async function timedProbe(
   url: string,
   init: RequestInit,
   timeoutMs = 8000
 ): Promise<{ res: Response; latencyMs: number }> {
   const start = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
-    return { res, latencyMs: Date.now() - start };
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await fetch(url, {
+    ...init,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return { res, latencyMs: Date.now() - start };
 }
 
 /**
- * Tests real external connectivity for configured API integrations (Gemini, GitHub, Browserless, n8n).
+ * Tests real connectivity for AI, GitHub, Browserless, n8n, Gmail SMTP, and Twilio SMS integrations.
  */
 export async function testAllConnections(
   cfg: RuntimeConfig
 ): Promise<ConnectionCheckItem[]> {
-  const checks = await Promise.all([
-    // 1. Gemini API probe
+  return Promise.all([
+    // 1. Gemini API
     (async (): Promise<ConnectionCheckItem> => {
       if (!cfg.geminiApiKey.trim()) {
         return {
@@ -33,14 +31,14 @@ export async function testAllConnections(
           ok: false,
           status: "Not Configured",
           latencyMs: 0,
-          detail: "No GEMINI_API_KEY configured — add key to enable automated AI pre-scoring.",
+          detail: "No GEMINI_API_KEY configured — add key to enable AI pre-scoring.",
         };
       }
       const modelPath = cfg.geminiModel.startsWith("models/")
         ? cfg.geminiModel
         : `models/${cfg.geminiModel}`;
       try {
-        const { res, latencyMs } = await timedFetch(
+        const { res, latencyMs } = await timedProbe(
           `https://generativelanguage.googleapis.com/v1beta/${modelPath}:generateContent?key=${encodeURIComponent(cfg.geminiApiKey.trim())}`,
           {
             method: "POST",
@@ -59,7 +57,7 @@ export async function testAllConnections(
           latencyMs,
           detail: res.ok
             ? `Model ${cfg.geminiModel} responded cleanly.`
-            : "Gemini API key or model rejected the probe request.",
+            : "Gemini API key or model rejected probe.",
         };
       } catch (err) {
         return {
@@ -73,7 +71,7 @@ export async function testAllConnections(
       }
     })(),
 
-    // 2. GitHub API rate-limit probe
+    // 2. GitHub API
     (async (): Promise<ConnectionCheckItem> => {
       const headers: Record<string, string> = {
         Accept: "application/vnd.github+json",
@@ -83,7 +81,7 @@ export async function testAllConnections(
         headers.Authorization = `Bearer ${cfg.githubToken.trim()}`;
       }
       try {
-        const { res, latencyMs } = await timedFetch(
+        const { res, latencyMs } = await timedProbe(
           "https://api.github.com/rate_limit",
           { headers }
         );
@@ -100,8 +98,8 @@ export async function testAllConnections(
           latencyMs,
           detail:
             res.ok && remaining !== undefined && limit !== undefined
-              ? `${cfg.githubToken.trim() ? "Authenticated" : "Public"} rate limit: ${remaining}/${limit} remaining.`
-              : "GitHub API request failed or token is invalid.",
+              ? `${cfg.githubToken.trim() ? "Authenticated" : "Public"} quota: ${remaining}/${limit} remaining.`
+              : "GitHub API probe failed.",
         };
       } catch (err) {
         return {
@@ -115,7 +113,7 @@ export async function testAllConnections(
       }
     })(),
 
-    // 3. Browserless headless probe
+    // 3. Browserless headless
     (async (): Promise<ConnectionCheckItem> => {
       if (!cfg.browserlessToken.trim()) {
         return {
@@ -124,11 +122,11 @@ export async function testAllConnections(
           ok: false,
           status: "Not Configured",
           latencyMs: 0,
-          detail: "Optional token missing — website audits use SSRF-safe direct HTTP fetch.",
+          detail: "Optional — website checks use SSRF-safe direct HTTP audit.",
         };
       }
       try {
-        const { res, latencyMs } = await timedFetch(
+        const { res, latencyMs } = await timedProbe(
           `https://production-sfo.browserless.io/function?token=${encodeURIComponent(cfg.browserlessToken.trim())}`,
           {
             method: "POST",
@@ -145,8 +143,8 @@ export async function testAllConnections(
           status: res.ok ? `Connected (${res.status})` : `HTTP ${res.status}`,
           latencyMs,
           detail: res.ok
-            ? "Browserless headless Chromium runner authenticated."
-            : "Browserless rejected token or quota exceeded.",
+            ? "Browserless headless runner authenticated."
+            : "Browserless token rejected or quota exceeded.",
         };
       } catch (err) {
         return {
@@ -160,7 +158,7 @@ export async function testAllConnections(
       }
     })(),
 
-    // 4. n8n Webhook URL probe
+    // 4. n8n Webhook
     (async (): Promise<ConnectionCheckItem> => {
       if (!cfg.n8nWebhookUrl.trim()) {
         return {
@@ -169,14 +167,14 @@ export async function testAllConnections(
           ok: false,
           status: "Not Configured",
           latencyMs: 0,
-          detail: "No n8n webhook configured — running native TypeScript pipeline directly.",
+          detail: "Optional — native TypeScript evaluation pipeline runs directly.",
         };
       }
       try {
         await assertSafeExternalUrl(cfg.n8nWebhookUrl.trim(), {
           allowLocalhost: true,
         });
-        const { res, latencyMs } = await timedFetch(cfg.n8nWebhookUrl.trim(), {
+        const { res, latencyMs } = await timedProbe(cfg.n8nWebhookUrl.trim(), {
           method: "HEAD",
         });
         const reachable = res.status > 0 && res.status < 500;
@@ -186,9 +184,7 @@ export async function testAllConnections(
           ok: reachable,
           status: `HTTP ${res.status}`,
           latencyMs,
-          detail: reachable
-            ? "n8n webhook host responded cleanly."
-            : "n8n webhook returned server error.",
+          detail: reachable ? "n8n webhook host reachable." : "n8n server error.",
         };
       } catch (err) {
         return {
@@ -201,7 +197,88 @@ export async function testAllConnections(
         };
       }
     })(),
-  ]);
 
-  return checks;
+    // 5. Gmail SMTP OTP delivery
+    (async (): Promise<ConnectionCheckItem> => {
+      if (!cfg.smtpUser.trim() || !cfg.smtpPass.trim()) {
+        return {
+          service: "gmail-smtp",
+          configured: false,
+          ok: false,
+          status: "Not Configured",
+          latencyMs: 0,
+          detail: "Add Gmail address + App Password to email 6-digit OTPs.",
+        };
+      }
+      const start = Date.now();
+      try {
+        await testSmtpConnection({
+          host: cfg.smtpHost || "smtp.gmail.com",
+          port: cfg.smtpPort || 465,
+          user: cfg.smtpUser.trim(),
+          pass: cfg.smtpPass.trim(),
+        });
+        return {
+          service: "gmail-smtp",
+          configured: true,
+          ok: true,
+          status: "Authenticated (TLS)",
+          latencyMs: Date.now() - start,
+          detail: `Connected to ${cfg.smtpHost}:${cfg.smtpPort} as ${cfg.smtpUser}.`,
+        };
+      } catch (err) {
+        return {
+          service: "gmail-smtp",
+          configured: true,
+          ok: false,
+          status: "Auth / TLS Failed",
+          latencyMs: Date.now() - start,
+          detail: err instanceof Error ? err.message : "SMTP test failed",
+        };
+      }
+    })(),
+
+    // 6. Twilio SMS OTP delivery
+    (async (): Promise<ConnectionCheckItem> => {
+      if (!cfg.twilioAccountSid.trim() || !cfg.twilioAuthToken.trim()) {
+        return {
+          service: "twilio-sms",
+          configured: false,
+          ok: false,
+          status: "Not Configured",
+          latencyMs: 0,
+          detail: "Add Twilio SID, Auth Token & From number for Phone SMS OTPs.",
+        };
+      }
+      try {
+        const creds = Buffer.from(
+          `${cfg.twilioAccountSid.trim()}:${cfg.twilioAuthToken.trim()}`,
+          "utf8"
+        ).toString("base64");
+        const { res, latencyMs } = await timedProbe(
+          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(cfg.twilioAccountSid.trim())}.json`,
+          { headers: { Authorization: `Basic ${creds}` } }
+        );
+        return {
+          service: "twilio-sms",
+          configured: true,
+          ok: res.ok,
+          status: res.ok ? `Connected (${res.status})` : `HTTP ${res.status}`,
+          latencyMs,
+          detail: res.ok
+            ? "Twilio SMS API credentials authenticated."
+            : "Twilio rejected SID or Auth Token.",
+        };
+      } catch (err) {
+        return {
+          service: "twilio-sms",
+          configured: true,
+          ok: false,
+          status: "Unreachable",
+          latencyMs: 0,
+          detail: err instanceof Error ? err.message : "Twilio test failed",
+        };
+      }
+    })(),
+  ]);
 }

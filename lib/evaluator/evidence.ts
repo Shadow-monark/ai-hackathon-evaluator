@@ -20,20 +20,6 @@ interface GitHubRepoResponse {
   default_branch?: string;
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs = 9000
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export async function collectGitHubEvidence(
   owner: string,
   repo: string,
@@ -71,9 +57,9 @@ export async function collectGitHubEvidence(
   const encodedRepo = encodeURIComponent(repo);
 
   try {
-    const metaRes = await fetchWithTimeout(
+    const metaRes = await fetch(
       `https://api.github.com/repos/${encodedOwner}/${encodedRepo}`,
-      { headers }
+      { headers, signal: AbortSignal.timeout(9000) }
     );
     const accessible = metaRes.status === 200;
     const metaJson = accessible
@@ -82,17 +68,18 @@ export async function collectGitHubEvidence(
     const branchRef = String(metaJson.default_branch || "HEAD");
 
     const [treeRes, readmeRes] = await Promise.all([
-      fetchWithTimeout(
+      fetch(
         `https://api.github.com/repos/${encodedOwner}/${encodedRepo}/git/trees/${encodeURIComponent(branchRef)}?recursive=1`,
-        { headers }
+        { headers, signal: AbortSignal.timeout(9000) }
       ),
-      fetchWithTimeout(
+      fetch(
         `https://api.github.com/repos/${encodedOwner}/${encodedRepo}/readme`,
         {
           headers: {
             ...headers,
             Accept: "application/vnd.github.raw+json",
           },
+          signal: AbortSignal.timeout(9000),
         }
       ),
     ]);
@@ -235,14 +222,14 @@ export async function auditLiveWebsite(
     try {
       const code =
         "export default async function ({ page, context }) { const url = context.url; const consoleErrors = []; const limitations = []; page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(String(msg.text() || '').slice(0, 200)); }); page.on('pageerror', (err) => { consoleErrors.push(String(err?.message || err || '').slice(0, 200)); }); let httpStatus = 0; let loadStatus = 'failed'; try { const res = await page.goto(url, { waitUntil: 'networkidle2', timeout: 25000 }).catch(async () => { limitations.push('networkidle2 timed out; fell back to domcontentloaded'); return await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 }); }); httpStatus = res ? res.status() : 0; loadStatus = httpStatus >= 200 && httpStatus < 400 ? 'loaded' : 'failed'; await new Promise((r) => setTimeout(r, 1500)); } catch (e) { limitations.push('Navigation failed: ' + String(e?.message || e).slice(0, 200)); } let dom = { page_title: '', visible_text_excerpt: '', button_count: 0, form_count: 0, navigation_items: [] }; if (loadStatus === 'loaded') { try { dom = await page.evaluate(() => { const text = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim(); const navEls = Array.from(document.querySelectorAll('nav a, header a, [role=navigation] a')); const navItems = [...new Set(navEls.map(a => (a.innerText || a.textContent || '').replace(/\\s+/g, ' ').trim()).filter(Boolean))].slice(0, 15); const buttons = document.querySelectorAll('button, [role=button], input[type=submit]').length; const forms = document.querySelectorAll('form').length; return { page_title: document.title || '', visible_text_excerpt: text.slice(0, 1500), button_count: buttons, form_count: forms, navigation_items: navItems }; }); } catch (e) { limitations.push('DOM inspection error: ' + String(e?.message || e).slice(0, 200)); } } return { data: { submitted_url: url, http_status: httpStatus, load_status: loadStatus, page_title: dom.page_title, visible_text_excerpt: dom.visible_text_excerpt, button_count: dom.button_count, form_count: dom.form_count, navigation_items: dom.navigation_items, console_errors: consoleErrors.slice(0, 20), limitations }, type: 'application/json' };}";
-      const res = await fetchWithTimeout(
+      const res = await fetch(
         `https://production-sfo.browserless.io/function?token=${encodeURIComponent(browserlessToken.trim())}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ code, context: { url } }),
-        },
-        35000
+          signal: AbortSignal.timeout(35000),
+        }
       );
       if (res.ok) {
         const json = (await res.json()) as { data?: WebsiteEvidence };

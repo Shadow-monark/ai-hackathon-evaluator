@@ -7,7 +7,6 @@ import {
   ArrowRight,
   Award,
   CheckCircle2,
-  Clock,
   Edit3,
   ExternalLink,
   FileText,
@@ -24,20 +23,11 @@ import type {
   PublicLeaderboardEntry,
   SubmissionInput,
   SubmissionRow,
-  TeacherRecommendation,
+  TeamTeacherFeedback,
 } from "@/lib/types";
-import { isSafeHttpUrlString } from "@/lib/security/validate";
+import { isSafeHttpUrlString, parseJsonSafe } from "@/lib/security/validate";
 import { estimateTokens, validateSubmission } from "@/lib/evaluator/validation";
-
-export interface TeamTeacherFeedback {
-  evaluatorName: string;
-  totalScore: number;
-  recommendation: TeacherRecommendation;
-  strengths: string;
-  improvements: string;
-  comments: string;
-  submittedAt: string;
-}
+import { StatusPill } from "@/components/StatusPill";
 
 export interface UnlockedTeamData {
   submission: SubmissionRow;
@@ -87,41 +77,6 @@ const FIELD_META: Array<{
   { key: "Frontend_Prompt", label: "Frontend Prompt", id: "field-fe-prompt", step: 2 },
   { key: "Backend_Prompt", label: "Backend Prompt", id: "field-be-prompt", step: 2 },
 ];
-
-function StatusPill({ status }: { status: string }) {
-  const s = status || "Pending";
-  if (s === "Evaluated" || s === "Approved") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/12 px-3 py-1 text-xs font-medium text-emerald-800">
-        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-        {s}
-      </span>
-    );
-  }
-  if (s === "Review Required" || s === "Incomplete") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/12 px-3 py-1 text-xs font-medium text-amber-800">
-        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-        {s}
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/12 px-3 py-1 text-xs font-medium text-sky-800">
-      <Clock className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
-      {s}
-    </span>
-  );
-}
-
-function parseClearSafe(raw: string): ClearBreakdown | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as ClearBreakdown;
-  } catch {
-    return null;
-  }
-}
 
 export function StudentPortal({
   mode,
@@ -304,7 +259,7 @@ export function StudentPortal({
       setSubmitBanner(
         `Queued ${data.submission.Submission_ID} securely.${
           data.n8nForwarded ? " Forwarded to n8n webhook." : ""
-        } Use your Team Access Passcode anytime to track results.`
+        }`
       );
       await onSubmitted(data.submission);
     } catch (err) {
@@ -323,8 +278,12 @@ export function StudentPortal({
   }
 
   const activeSub = unlockedTeam?.submission ?? null;
-  const feClear = activeSub ? parseClearSafe(activeSub.Frontend_CLEAR_JSON) : null;
-  const beClear = activeSub ? parseClearSafe(activeSub.Backend_CLEAR_JSON) : null;
+  const feClear = activeSub
+    ? parseJsonSafe<ClearBreakdown>(activeSub.Frontend_CLEAR_JSON)
+    : null;
+  const beClear = activeSub
+    ? parseJsonSafe<ClearBreakdown>(activeSub.Backend_CLEAR_JSON)
+    : null;
 
   if (mode === "track") {
     return (
@@ -337,7 +296,7 @@ export function StudentPortal({
                 Track Your Team Scorecard
               </h2>
               <p className="mt-0.5 text-sm text-slate-600">
-                Verify your Team ID and Access Passcode to unlock your private evaluation report & teacher feedback.
+                Enter your Team ID (your verified account owns your team, or enter Team Passcode).
               </p>
             </div>
             <span className="glass-pill rounded-full px-3 py-1 font-mono text-xs text-slate-700">
@@ -355,15 +314,15 @@ export function StudentPortal({
               value={lookupTeamId}
               onChange={(e) => setLookupTeamId(e.target.value)}
               placeholder="Team ID (e.g. TEAM-101)"
-              className="glass-input rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              className="glass-input rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
             />
             <input
               type="password"
               aria-label="Team Access Passcode"
               value={lookupPasscode}
               onChange={(e) => setLookupPasscode(e.target.value)}
-              placeholder="Team Access Passcode"
-              className="glass-input rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              placeholder="Team Passcode (optional if owner)"
+              className="glass-input rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
             />
             <button
               type="submit"
@@ -375,7 +334,7 @@ export function StudentPortal({
               ) : (
                 <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              Unlock Scorecard
+              Load Team Scorecard
             </button>
           </form>
 
@@ -477,7 +436,7 @@ export function StudentPortal({
                   </div>
                 ) : (
                   <p className="text-sm text-slate-600">
-                    Waiting for automated verification & assigned Teacher Evaluator review.
+                    Waiting for verification & assigned Teacher Evaluator scoring.
                   </p>
                 )}
 
@@ -510,7 +469,7 @@ export function StudentPortal({
                   Verification & Rubric Breakdown
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Real GitHub/live deployment checks plus verified Teacher & Gemini assessments.
+                  Real GitHub/live deployment checks plus verified Teacher & AI assessments.
                 </p>
               </div>
 
@@ -621,7 +580,6 @@ export function StudentPortal({
           </div>
         )}
 
-        {/* Public Non-Sensitive Standings */}
         <section className="glass-widget rounded-[28px] p-6">
           <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900">
             <Award className="h-4 w-4 text-indigo-600" aria-hidden="true" />
@@ -675,7 +633,7 @@ export function StudentPortal({
             Submit Your Hackathon Project
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            2 clean steps with Team Passcode protection — your GitHub repo and live URL are verified automatically and routed to an assigned Evaluator.
+            2 clean steps — your GitHub repo and live URL are verified automatically and assigned to an Evaluator.
           </p>
         </div>
 
@@ -698,7 +656,7 @@ export function StudentPortal({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setStep(num)}
-                className={`cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                className={`cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
                   active
                     ? "bg-white/90 text-indigo-700 shadow-sm"
                     : "text-slate-700 hover:text-slate-950"
@@ -774,7 +732,7 @@ export function StudentPortal({
                     value={form.Team_ID}
                     onChange={(e) => setField("Team_ID", e.target.value)}
                     placeholder="TEAM-101"
-                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-sm text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-sm text-slate-900 placeholder-slate-400"
                   />
                   {fieldErrors.Team_ID && (
                     <p className="mt-1 text-xs text-rose-700">{fieldErrors.Team_ID}</p>
@@ -791,7 +749,7 @@ export function StudentPortal({
                     value={form.Team_Name}
                     onChange={(e) => setField("Team_Name", e.target.value)}
                     placeholder="Enter your team name"
-                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400"
                   />
                   {fieldErrors.Team_Name && (
                     <p className="mt-1 text-xs text-rose-700">{fieldErrors.Team_Name}</p>
@@ -808,7 +766,7 @@ export function StudentPortal({
                     value={form.Project_Title}
                     onChange={(e) => setField("Project_Title", e.target.value)}
                     placeholder="Project title"
-                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400"
                   />
                   {fieldErrors.Project_Title && (
                     <p className="mt-1 text-xs text-rose-700">{fieldErrors.Project_Title}</p>
@@ -825,7 +783,7 @@ export function StudentPortal({
                     value={form.Student_Names}
                     onChange={(e) => setField("Student_Names", e.target.value)}
                     placeholder="Comma-separated member names"
-                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400"
                   />
                   {fieldErrors.Student_Names && (
                     <p className="mt-1 text-xs text-rose-700">{fieldErrors.Student_Names}</p>
@@ -835,7 +793,7 @@ export function StudentPortal({
 
               <div>
                 <label htmlFor="field-team-passcode" className="block text-xs font-semibold text-slate-700">
-                  Team Access Passcode * (min 6 chars — protects against unauthorized edits)
+                  Team Access Passcode * (min 6 chars)
                 </label>
                 <input
                   id="field-team-passcode"
@@ -849,8 +807,8 @@ export function StudentPortal({
                       return next;
                     });
                   }}
-                  placeholder="Create or confirm your Team Access Passcode"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-sm text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  placeholder="Create a Team Access Passcode"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-sm text-slate-900 placeholder-slate-400"
                 />
                 {fieldErrors.teamPasscode && (
                   <p className="mt-1 text-xs text-rose-700">{fieldErrors.teamPasscode}</p>
@@ -867,7 +825,7 @@ export function StudentPortal({
                   value={form.Problem_Statement}
                   onChange={(e) => setField("Problem_Statement", e.target.value)}
                   placeholder="Describe the real-world problem your project solves..."
-                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-3 text-sm text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-3 text-sm text-slate-900 placeholder-slate-400"
                 />
                 {fieldErrors.Problem_Statement && (
                   <p className="mt-1 text-xs text-rose-700">
@@ -891,7 +849,7 @@ export function StudentPortal({
                     value={form.GitHub_URL}
                     onChange={(e) => setField("GitHub_URL", e.target.value)}
                     placeholder="https://github.com/owner/repo"
-                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
                   />
                   {fieldErrors.GitHub_URL && (
                     <p className="mt-1 text-xs text-rose-700">{fieldErrors.GitHub_URL}</p>
@@ -908,7 +866,7 @@ export function StudentPortal({
                     value={form.Live_Website_URL}
                     onChange={(e) => setField("Live_Website_URL", e.target.value)}
                     placeholder="https://your-deployed-app.example.com"
-                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
                   />
                   {fieldErrors.Live_Website_URL && (
                     <p className="mt-1 text-xs text-rose-700">
@@ -934,7 +892,7 @@ export function StudentPortal({
                     value={form.Frontend_Prompt}
                     onChange={(e) => setField("Frontend_Prompt", e.target.value)}
                     placeholder="Paste your exact frontend prompt..."
-                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-3 text-xs leading-relaxed text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-3 text-xs leading-relaxed text-slate-900 placeholder-slate-400"
                   />
                   {fieldErrors.Frontend_Prompt && (
                     <p className="mt-1 text-xs text-rose-700">
@@ -958,7 +916,7 @@ export function StudentPortal({
                     value={form.Backend_Prompt}
                     onChange={(e) => setField("Backend_Prompt", e.target.value)}
                     placeholder="Paste your exact backend prompt..."
-                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-3 text-xs leading-relaxed text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-4 py-3 text-xs leading-relaxed text-slate-900 placeholder-slate-400"
                   />
                   {fieldErrors.Backend_Prompt && (
                     <p className="mt-1 text-xs text-rose-700">

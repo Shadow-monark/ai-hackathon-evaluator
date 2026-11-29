@@ -16,9 +16,6 @@ const DATA_DIR = path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "master-database.json");
 const CONFIG_PATH = path.join(DATA_DIR, "config.json");
 
-/**
- * Creates a completely clean, zero-fake-data MasterDatabase for real event operation.
- */
 export function createEmptyDatabase(): MasterDatabase {
   const { analytics, leaderboard } = computeAnalyticsAndLeaderboard([]);
   return {
@@ -98,10 +95,6 @@ export async function readDatabase(): Promise<MasterDatabase> {
   return dbJsonStore.read();
 }
 
-export async function writeDatabase(db: MasterDatabase): Promise<void> {
-  return dbJsonStore.write(db);
-}
-
 export async function mutateDatabase<T>(
   mutator: (db: MasterDatabase) => Promise<T> | T
 ): Promise<T> {
@@ -118,13 +111,10 @@ export async function clearAllDatabase(actorId: string): Promise<MasterDatabase>
     outcome: "success",
     detail: "Cleared all submissions, assignments, evaluations, and reports",
   });
-  await writeDatabase(empty);
+  await dbJsonStore.write(empty);
   return empty;
 }
 
-/**
- * Safe public projection for Student Portal / Leaderboard — exposes zero prompts or internal notes.
- */
 export function toPublicLeaderboard(db: MasterDatabase): PublicLeaderboardEntry[] {
   const rankMap = new Map<string, number>();
   for (const row of db.leaderboard) {
@@ -153,9 +143,6 @@ export function toPublicLeaderboard(db: MasterDatabase): PublicLeaderboardEntry[
     .sort((a, b) => a.Rank - b.Rank);
 }
 
-/**
- * Attaches current assignment IDs to SubmissionRow objects so Admin UI stays synchronized.
- */
 export function syncAssignedEvaluatorsOnSubmission(
   db: MasterDatabase,
   row: SubmissionRow
@@ -176,18 +163,25 @@ export async function readConfig(): Promise<RuntimeConfig> {
     fileCfg = {};
   }
 
+  const portNum = Number(fileCfg.smtpPort ?? process.env.SMTP_PORT ?? 465);
+
   return {
-    geminiApiKey:
-      fileCfg.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "",
-    geminiModel:
-      fileCfg.geminiModel ??
-      process.env.GEMINI_MODEL ??
-      "gemini-2.5-flash",
+    geminiApiKey: fileCfg.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "",
+    geminiModel: fileCfg.geminiModel ?? process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
     githubToken: fileCfg.githubToken ?? process.env.GITHUB_TOKEN ?? "",
     browserlessToken:
       fileCfg.browserlessToken ?? process.env.BROWSERLESS_TOKEN ?? "",
-    n8nWebhookUrl:
-      fileCfg.n8nWebhookUrl ?? process.env.N8N_WEBHOOK_URL ?? "",
+    n8nWebhookUrl: fileCfg.n8nWebhookUrl ?? process.env.N8N_WEBHOOK_URL ?? "",
+    smtpHost: fileCfg.smtpHost ?? process.env.SMTP_HOST ?? "smtp.gmail.com",
+    smtpPort: Number.isFinite(portNum) && portNum > 0 ? portNum : 465,
+    smtpUser: fileCfg.smtpUser ?? process.env.SMTP_USER ?? "",
+    smtpPass: fileCfg.smtpPass ?? process.env.SMTP_PASS ?? "",
+    twilioAccountSid:
+      fileCfg.twilioAccountSid ?? process.env.TWILIO_ACCOUNT_SID ?? "",
+    twilioAuthToken:
+      fileCfg.twilioAuthToken ?? process.env.TWILIO_AUTH_TOKEN ?? "",
+    twilioFromNumber:
+      fileCfg.twilioFromNumber ?? process.env.TWILIO_FROM_NUMBER ?? "",
   };
 }
 
@@ -196,7 +190,8 @@ export async function writeConfig(
 ): Promise<PublicConfigStatus> {
   const current = await readConfig();
   const nextModel =
-    patch.geminiModel !== undefined && /^[A-Za-z0-9._:-]{3,64}$/.test(patch.geminiModel.trim())
+    patch.geminiModel !== undefined &&
+    /^[A-Za-z0-9._:-]{3,64}$/.test(patch.geminiModel.trim())
       ? patch.geminiModel.trim()
       : current.geminiModel;
 
@@ -214,6 +209,11 @@ export async function writeConfig(
     }
   }
 
+  const nextSmtpPort =
+    patch.smtpPort !== undefined && Number.isFinite(Number(patch.smtpPort))
+      ? Math.max(1, Math.min(65535, Math.round(Number(patch.smtpPort))))
+      : current.smtpPort;
+
   const updated: RuntimeConfig = {
     geminiApiKey:
       patch.geminiApiKey !== undefined
@@ -229,6 +229,27 @@ export async function writeConfig(
         ? patch.browserlessToken.trim()
         : current.browserlessToken,
     n8nWebhookUrl: nextWebhook,
+    smtpHost:
+      patch.smtpHost !== undefined && patch.smtpHost.trim()
+        ? patch.smtpHost.trim()
+        : current.smtpHost,
+    smtpPort: nextSmtpPort,
+    smtpUser:
+      patch.smtpUser !== undefined ? patch.smtpUser.trim() : current.smtpUser,
+    smtpPass:
+      patch.smtpPass !== undefined ? patch.smtpPass.trim() : current.smtpPass,
+    twilioAccountSid:
+      patch.twilioAccountSid !== undefined
+        ? patch.twilioAccountSid.trim()
+        : current.twilioAccountSid,
+    twilioAuthToken:
+      patch.twilioAuthToken !== undefined
+        ? patch.twilioAuthToken.trim()
+        : current.twilioAuthToken,
+    twilioFromNumber:
+      patch.twilioFromNumber !== undefined
+        ? patch.twilioFromNumber.trim()
+        : current.twilioFromNumber,
   };
   await writeFileAtomic(CONFIG_PATH, JSON.stringify(updated, null, 2));
   return toPublicConfigStatus(updated);
@@ -244,5 +265,13 @@ export function toPublicConfigStatus(cfg: RuntimeConfig): PublicConfigStatus {
     hasGithubToken: Boolean(cfg.githubToken),
     hasBrowserlessToken: Boolean(cfg.browserlessToken),
     n8nWebhookUrl: cfg.n8nWebhookUrl,
+    smtpHost: cfg.smtpHost,
+    smtpPort: cfg.smtpPort,
+    smtpUser: cfg.smtpUser,
+    hasSmtpPass: Boolean(cfg.smtpPass),
+    hasTwilioConfig: Boolean(
+      cfg.twilioAccountSid && cfg.twilioAuthToken && cfg.twilioFromNumber
+    ),
+    twilioFromNumber: cfg.twilioFromNumber,
   };
 }

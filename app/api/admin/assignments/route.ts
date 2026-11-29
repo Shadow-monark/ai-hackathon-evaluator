@@ -4,6 +4,7 @@ import {
   listPublicEvaluators,
   requireApiAuth,
 } from "@/lib/security/auth";
+import { parseJsonBody } from "@/lib/security/http";
 import {
   isValidEvaluatorId,
   isValidTeamId,
@@ -28,22 +29,16 @@ export async function POST(req: Request) {
   const auth = await requireApiAuth(req, ["admin"]);
   if (!auth.ok) return auth.response;
 
-  let body: {
+  const parsed = await parseJsonBody<{
     mode?: "assign" | "auto-distribute";
     teamId?: string;
     evaluatorId?: string;
     priority?: "Normal" | "High" | "Urgent";
     notes?: string;
-  };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+  }>(req);
+  if (!parsed.ok) return parsed.response;
 
+  const body = parsed.data;
   const priority =
     body.priority === "Urgent" || body.priority === "High"
       ? body.priority
@@ -89,7 +84,7 @@ export async function POST(req: Request) {
           (a, b) => (loadCount.get(a.id) ?? 0) - (loadCount.get(b.id) ?? 0)
         )[0];
 
-        const entry: TeamAssignment = {
+        db.assignments.push({
           id: `${team.Team_ID}::${chosen.id}`,
           teamId: team.Team_ID,
           evaluatorId: chosen.id,
@@ -100,8 +95,7 @@ export async function POST(req: Request) {
           assignedAt: now,
           updatedAt: now,
           notes,
-        };
-        db.assignments.push(entry);
+        });
         syncAssignedEvaluatorsOnSubmission(db, team);
         loadCount.set(chosen.id, (loadCount.get(chosen.id) ?? 0) + 1);
         count += 1;
@@ -122,7 +116,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, ...result });
   }
 
-  // Single manual assignment
   const teamId = sanitizeText(body.teamId, 32);
   const evaluatorId = sanitizeText(body.evaluatorId, 24);
   if (!isValidTeamId(teamId) || !isValidEvaluatorId(evaluatorId)) {
@@ -202,18 +195,11 @@ export async function DELETE(req: Request) {
   const auth = await requireApiAuth(req, ["admin"]);
   if (!auth.ok) return auth.response;
 
-  let body: { teamId?: string; evaluatorId?: string };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody<{ teamId?: string; evaluatorId?: string }>(req);
+  if (!parsed.ok) return parsed.response;
 
-  const teamId = sanitizeText(body.teamId, 32);
-  const evaluatorId = sanitizeText(body.evaluatorId, 24);
+  const teamId = sanitizeText(parsed.data.teamId, 32);
+  const evaluatorId = sanitizeText(parsed.data.evaluatorId, 24);
   const recordId = `${teamId}::${evaluatorId}`;
 
   const database = await mutateDatabase((db) => {

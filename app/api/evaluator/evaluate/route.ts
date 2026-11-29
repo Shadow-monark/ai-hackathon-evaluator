@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { submitTeacherEvaluation } from "@/lib/evaluator/runner";
-import {
-  getPublicEvaluatorById,
-  requireApiAuth,
-} from "@/lib/security/auth";
+import { getPublicEvaluatorById, requireApiAuth } from "@/lib/security/auth";
+import { parseJsonBody } from "@/lib/security/http";
 import {
   clampFiniteScore,
   isValidTeamId,
@@ -22,17 +20,10 @@ export async function PATCH(req: Request) {
   const auth = await requireApiAuth(req, ["evaluator"]);
   if (!auth.ok) return auth.response;
 
-  let body: { teamId?: string };
-  try {
-    body = (await req.json()) as { teamId?: string };
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody<{ teamId?: string }>(req);
+  if (!parsed.ok) return parsed.response;
 
-  const teamId = sanitizeText(body.teamId, 32);
+  const teamId = sanitizeText(parsed.data.teamId, 32);
   if (!isValidTeamId(teamId)) {
     return NextResponse.json(
       { ok: false, error: "Valid teamId required" },
@@ -86,7 +77,7 @@ export async function POST(req: Request) {
     );
   }
 
-  let body: {
+  const parsed = await parseJsonBody<{
     teamId?: string;
     deploymentScore?: number | string;
     frontendScore?: number | string;
@@ -97,16 +88,10 @@ export async function POST(req: Request) {
     strengths?: string;
     improvements?: string;
     comments?: string;
-  };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+  }>(req);
+  if (!parsed.ok) return parsed.response;
 
+  const body = parsed.data;
   const teamId = sanitizeText(body.teamId, 32);
   if (!isValidTeamId(teamId)) {
     return NextResponse.json(
@@ -115,7 +100,6 @@ export async function POST(req: Request) {
     );
   }
 
-  // Verify assignment BEFORE accepting score input (IDOR guard)
   const dbCheck = await readDatabase();
   const isAssigned = dbCheck.assignments.some(
     (a) => a.teamId === teamId && a.evaluatorId === evaluator.id

@@ -7,6 +7,7 @@ import {
   Download,
   KeyRound,
   Loader2,
+  Mail,
   Settings2,
   ShieldCheck,
   X,
@@ -26,16 +27,16 @@ const FIXED_ITEMS = [
     fix: "Removed Drive screenshot nodes (13a/13b) and aligned validation with GitHub + Live URL evidence.",
   },
   {
-    issue: "Problem_Statement schema",
-    fix: "Added Problem_Statement to Sheets schemas in nodes 07a, 07b, 18b, and 23.",
+    issue: "2FA Gmail & Phone OTP",
+    fix: "Added 6-digit salted-hash OTP delivery via Gmail SMTP (TLS) & Twilio SMS across portals.",
   },
   {
-    issue: "Node 19 HTML escaping",
-    fix: "Escaped dynamic HTML fields safely and exposed html alongside reportText.",
+    issue: "Strict Role Isolation",
+    fix: "Proxy edge + API RBAC lock prevents students from accessing Admin or Teacher routes.",
   },
   {
-    issue: "Security & RBAC hardening",
-    fix: "Enforced Admin, Evaluator, and Team Passcode sessions plus SSRF/CSRF/rate-limit protection.",
+    issue: "Zero Fake Data Policy",
+    fix: "Clean initial state and honest verification metrics; no fabricated AI scores without a Gemini key.",
   },
 ];
 
@@ -52,6 +53,18 @@ export function WorkflowConfigModal({
   const [githubToken, setGithubToken] = useState("");
   const [browserlessToken, setBrowserlessToken] = useState("");
   const [n8nWebhookUrl, setN8nWebhookUrl] = useState(config.n8nWebhookUrl || "");
+
+  // OTP Delivery Config
+  const [smtpHost, setSmtpHost] = useState(config.smtpHost || "smtp.gmail.com");
+  const [smtpPort, setSmtpPort] = useState(String(config.smtpPort || 465));
+  const [smtpUser, setSmtpUser] = useState(config.smtpUser || "");
+  const [smtpPass, setSmtpPass] = useState("");
+  const [twilioAccountSid, setTwilioAccountSid] = useState("");
+  const [twilioAuthToken, setTwilioAuthToken] = useState("");
+  const [twilioFromNumber, setTwilioFromNumber] = useState(
+    config.twilioFromNumber || ""
+  );
+
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResults, setTestResults] = useState<ConnectionCheckItem[] | null>(
@@ -68,13 +81,20 @@ export function WorkflowConfigModal({
     setSavedMsg("");
     setErrorMsg("");
     try {
-      const payload: Record<string, string> = {
+      const payload: Record<string, string | number> = {
         geminiModel,
         n8nWebhookUrl,
+        smtpHost,
+        smtpPort: Number(smtpPort) || 465,
+        smtpUser,
+        twilioFromNumber,
       };
       if (geminiApiKey.trim()) payload.geminiApiKey = geminiApiKey.trim();
       if (githubToken.trim()) payload.githubToken = githubToken.trim();
       if (browserlessToken.trim()) payload.browserlessToken = browserlessToken.trim();
+      if (smtpPass.trim()) payload.smtpPass = smtpPass.trim();
+      if (twilioAccountSid.trim()) payload.twilioAccountSid = twilioAccountSid.trim();
+      if (twilioAuthToken.trim()) payload.twilioAuthToken = twilioAuthToken.trim();
 
       const res = await fetch("/api/config", {
         method: "POST",
@@ -93,7 +113,10 @@ export function WorkflowConfigModal({
       setGeminiApiKey("");
       setGithubToken("");
       setBrowserlessToken("");
-      setSavedMsg("Settings saved securely in server storage (data/config.json).");
+      setSmtpPass("");
+      setTwilioAccountSid("");
+      setTwilioAuthToken("");
+      setSavedMsg("All API & OTP delivery settings saved securely on server.");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Save failed");
     } finally {
@@ -140,10 +163,10 @@ export function WorkflowConfigModal({
                 id="wf-config-title"
                 className="text-base font-semibold text-slate-900"
               >
-                n8n Workflows & Live API Connections
+                API Integrations & Gmail/Phone OTP Config
               </h2>
               <p className="text-xs text-slate-600">
-                Test live external endpoints or connect Gemini, GitHub, Browserless & n8n.
+                Test live external endpoints or connect Gemini, GitHub, Gmail SMTP & Twilio SMS.
               </p>
             </div>
           </div>
@@ -175,7 +198,7 @@ export function WorkflowConfigModal({
                 ) : (
                   <Activity className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                Test All Connections
+                Test All 6 Connections
               </button>
             </div>
 
@@ -216,7 +239,7 @@ export function WorkflowConfigModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 id="audit-heading" className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                Audited & Hardened Blueprints
+                Security & Workflow Blueprints
               </h3>
               <div className="flex flex-wrap gap-2">
                 <a
@@ -253,12 +276,7 @@ export function WorkflowConfigModal({
             </div>
           </section>
 
-          <form onSubmit={handleSave} className="space-y-4 border-t border-white/60 pt-5">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <KeyRound className="h-4 w-4 text-indigo-600" aria-hidden="true" />
-              API Credentials (Server-Side Only)
-            </h3>
-
+          <form onSubmit={handleSave} className="space-y-5 border-t border-white/60 pt-5">
             {savedMsg && (
               <div role="status" className="rounded-2xl border border-emerald-400/40 bg-emerald-50/85 px-4 py-2.5 text-xs text-emerald-900">
                 {savedMsg}
@@ -270,75 +288,184 @@ export function WorkflowConfigModal({
               </div>
             )}
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="cfg-gemini-key" className="block text-xs font-medium text-slate-700">
-                  Gemini API Key {config.hasGeminiKey ? `(${config.geminiKeyPreview})` : "(Optional)"}
-                </label>
-                <input
-                  id="cfg-gemini-key"
-                  type="password"
-                  value={geminiApiKey}
-                  onChange={(e) => setGeminiApiKey(e.target.value)}
-                  placeholder="Leave blank to keep current"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
-                />
-              </div>
+            <div className="space-y-3">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Mail className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                Gmail SMTP & Twilio SMS (OTP Delivery)
+              </h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="cfg-smtp-host" className="block text-xs font-medium text-slate-700">
+                    SMTP Host & Port
+                  </label>
+                  <div className="mt-1.5 flex gap-2">
+                    <input
+                      id="cfg-smtp-host"
+                      type="text"
+                      value={smtpHost}
+                      onChange={(e) => setSmtpHost(e.target.value)}
+                      placeholder="smtp.gmail.com"
+                      className="glass-input flex-1 rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                    />
+                    <input
+                      aria-label="SMTP Port"
+                      type="number"
+                      value={smtpPort}
+                      onChange={(e) => setSmtpPort(e.target.value)}
+                      placeholder="465"
+                      className="glass-input w-20 rounded-2xl px-3 py-2 font-mono text-xs text-slate-900"
+                    />
+                  </div>
+                </div>
 
-              <div>
-                <label htmlFor="cfg-gemini-model" className="block text-xs font-medium text-slate-700">
-                  Gemini Model ID
-                </label>
-                <input
-                  id="cfg-gemini-model"
-                  type="text"
-                  value={geminiModel}
-                  onChange={(e) => setGeminiModel(e.target.value)}
-                  placeholder="gemini-2.5-flash"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
-                />
-              </div>
+                <div>
+                  <label htmlFor="cfg-smtp-user" className="block text-xs font-medium text-slate-700">
+                    Gmail / SMTP Sender Address
+                  </label>
+                  <input
+                    id="cfg-smtp-user"
+                    type="email"
+                    value={smtpUser}
+                    onChange={(e) => setSmtpUser(e.target.value)}
+                    placeholder="yourhackathon@gmail.com"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
 
-              <div>
-                <label htmlFor="cfg-github-token" className="block text-xs font-medium text-slate-700">
-                  GitHub Token {config.hasGithubToken ? "(Configured)" : "(Optional)"}
-                </label>
-                <input
-                  id="cfg-github-token"
-                  type="password"
-                  value={githubToken}
-                  onChange={(e) => setGithubToken(e.target.value)}
-                  placeholder="ghp_..."
-                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
-                />
-              </div>
+                <div>
+                  <label htmlFor="cfg-smtp-pass" className="block text-xs font-medium text-slate-700">
+                    Gmail App Password {config.hasSmtpPass ? "(Configured)" : "(Optional)"}
+                  </label>
+                  <input
+                    id="cfg-smtp-pass"
+                    type="password"
+                    value={smtpPass}
+                    onChange={(e) => setSmtpPass(e.target.value)}
+                    placeholder="Leave blank to keep current"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
 
-              <div>
-                <label htmlFor="cfg-browserless-token" className="block text-xs font-medium text-slate-700">
-                  Browserless Token {config.hasBrowserlessToken ? "(Configured)" : "(Optional)"}
-                </label>
-                <input
-                  id="cfg-browserless-token"
-                  type="password"
-                  value={browserlessToken}
-                  onChange={(e) => setBrowserlessToken(e.target.value)}
-                  placeholder="Optional Browserless token"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
-                />
-              </div>
+                <div>
+                  <label htmlFor="cfg-twilio-from" className="block text-xs font-medium text-slate-700">
+                    Twilio From Number {config.hasTwilioConfig ? "(Configured)" : "(Optional)"}
+                  </label>
+                  <input
+                    id="cfg-twilio-from"
+                    type="text"
+                    value={twilioFromNumber}
+                    onChange={(e) => setTwilioFromNumber(e.target.value)}
+                    placeholder="+14155551234"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
 
-              <div className="sm:col-span-2">
-                <label htmlFor="cfg-n8n-webhook" className="block text-xs font-medium text-slate-700">
-                  n8n Webhook URL (Optional)
-                </label>
-                <input
-                  id="cfg-n8n-webhook"
-                  type="url"
-                  value={n8nWebhookUrl}
-                  onChange={(e) => setN8nWebhookUrl(e.target.value)}
-                  placeholder="http://localhost:5678/webhook/hackathon-submit"
-                  className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
-                />
+                <div>
+                  <label htmlFor="cfg-twilio-sid" className="block text-xs font-medium text-slate-700">
+                    Twilio Account SID (Optional)
+                  </label>
+                  <input
+                    id="cfg-twilio-sid"
+                    type="password"
+                    value={twilioAccountSid}
+                    onChange={(e) => setTwilioAccountSid(e.target.value)}
+                    placeholder="AC..."
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cfg-twilio-token" className="block text-xs font-medium text-slate-700">
+                    Twilio Auth Token (Optional)
+                  </label>
+                  <input
+                    id="cfg-twilio-token"
+                    type="password"
+                    value={twilioAuthToken}
+                    onChange={(e) => setTwilioAuthToken(e.target.value)}
+                    placeholder="Leave blank to keep current"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t border-white/60 pt-4">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <KeyRound className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+                AI & Verification API Credentials
+              </h3>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="cfg-gemini-key" className="block text-xs font-medium text-slate-700">
+                    Gemini API Key {config.hasGeminiKey ? `(${config.geminiKeyPreview})` : "(Optional)"}
+                  </label>
+                  <input
+                    id="cfg-gemini-key"
+                    type="password"
+                    value={geminiApiKey}
+                    onChange={(e) => setGeminiApiKey(e.target.value)}
+                    placeholder="Leave blank to keep current"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cfg-gemini-model" className="block text-xs font-medium text-slate-700">
+                    Gemini Model ID
+                  </label>
+                  <input
+                    id="cfg-gemini-model"
+                    type="text"
+                    value={geminiModel}
+                    onChange={(e) => setGeminiModel(e.target.value)}
+                    placeholder="gemini-2.5-flash"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cfg-github-token" className="block text-xs font-medium text-slate-700">
+                    GitHub Token {config.hasGithubToken ? "(Configured)" : "(Optional)"}
+                  </label>
+                  <input
+                    id="cfg-github-token"
+                    type="password"
+                    value={githubToken}
+                    onChange={(e) => setGithubToken(e.target.value)}
+                    placeholder="ghp_..."
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cfg-browserless-token" className="block text-xs font-medium text-slate-700">
+                    Browserless Token {config.hasBrowserlessToken ? "(Configured)" : "(Optional)"}
+                  </label>
+                  <input
+                    id="cfg-browserless-token"
+                    type="password"
+                    value={browserlessToken}
+                    onChange={(e) => setBrowserlessToken(e.target.value)}
+                    placeholder="Optional Browserless token"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label htmlFor="cfg-n8n-webhook" className="block text-xs font-medium text-slate-700">
+                    n8n Webhook URL (Optional)
+                  </label>
+                  <input
+                    id="cfg-n8n-webhook"
+                    type="url"
+                    value={n8nWebhookUrl}
+                    onChange={(e) => setN8nWebhookUrl(e.target.value)}
+                    placeholder="http://localhost:5678/webhook/hackathon-submit"
+                    className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </div>
               </div>
             </div>
 

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/security/auth";
+import { parseJsonBody } from "@/lib/security/http";
 import { assertSafeExternalUrl } from "@/lib/security/network";
 import { sanitizeText } from "@/lib/security/validate";
 import { recordAuditEvent, writeConfig } from "@/lib/storage";
@@ -8,22 +9,23 @@ export async function POST(req: Request) {
   const auth = await requireApiAuth(req, ["admin"]);
   if (!auth.ok) return auth.response;
 
-  let body: {
+  const parsed = await parseJsonBody<{
     geminiApiKey?: string;
     geminiModel?: string;
     githubToken?: string;
     browserlessToken?: string;
     n8nWebhookUrl?: string;
-  };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON payload" },
-      { status: 400 }
-    );
-  }
+    smtpHost?: string;
+    smtpPort?: number;
+    smtpUser?: string;
+    smtpPass?: string;
+    twilioAccountSid?: string;
+    twilioAuthToken?: string;
+    twilioFromNumber?: string;
+  }>(req);
+  if (!parsed.ok) return parsed.response;
 
+  const body = parsed.data;
   const webhook =
     body.n8nWebhookUrl !== undefined ? sanitizeText(body.n8nWebhookUrl, 400) : undefined;
   if (webhook) {
@@ -45,12 +47,33 @@ export async function POST(req: Request) {
 
   try {
     const config = await writeConfig({
-      geminiApiKey: body.geminiApiKey !== undefined ? sanitizeText(body.geminiApiKey, 256) : undefined,
-      geminiModel: body.geminiModel !== undefined ? sanitizeText(body.geminiModel, 64) : undefined,
-      githubToken: body.githubToken !== undefined ? sanitizeText(body.githubToken, 256) : undefined,
+      geminiApiKey:
+        body.geminiApiKey !== undefined ? sanitizeText(body.geminiApiKey, 256) : undefined,
+      geminiModel:
+        body.geminiModel !== undefined ? sanitizeText(body.geminiModel, 64) : undefined,
+      githubToken:
+        body.githubToken !== undefined ? sanitizeText(body.githubToken, 256) : undefined,
       browserlessToken:
-        body.browserlessToken !== undefined ? sanitizeText(body.browserlessToken, 256) : undefined,
+        body.browserlessToken !== undefined
+          ? sanitizeText(body.browserlessToken, 256)
+          : undefined,
       n8nWebhookUrl: webhook,
+      smtpHost: body.smtpHost !== undefined ? sanitizeText(body.smtpHost, 120) : undefined,
+      smtpPort: body.smtpPort,
+      smtpUser: body.smtpUser !== undefined ? sanitizeText(body.smtpUser, 160) : undefined,
+      smtpPass: body.smtpPass !== undefined ? sanitizeText(body.smtpPass, 160) : undefined,
+      twilioAccountSid:
+        body.twilioAccountSid !== undefined
+          ? sanitizeText(body.twilioAccountSid, 120)
+          : undefined,
+      twilioAuthToken:
+        body.twilioAuthToken !== undefined
+          ? sanitizeText(body.twilioAuthToken, 160)
+          : undefined,
+      twilioFromNumber:
+        body.twilioFromNumber !== undefined
+          ? sanitizeText(body.twilioFromNumber, 32)
+          : undefined,
     });
 
     await recordAuditEvent({
@@ -59,7 +82,7 @@ export async function POST(req: Request) {
       action: "CONFIG_UPDATED",
       target: "runtime-config",
       outcome: "success",
-      detail: `Updated integration settings (Model=${config.geminiModel}, Gemini=${config.hasGeminiKey}, GitHub=${config.hasGithubToken}, Browserless=${config.hasBrowserlessToken})`,
+      detail: `Updated settings (Gemini=${config.hasGeminiKey}, GitHub=${config.hasGithubToken}, SMTP=${Boolean(config.smtpUser && config.hasSmtpPass)}, Twilio=${config.hasTwilioConfig})`,
     });
 
     return NextResponse.json({ ok: true, config });

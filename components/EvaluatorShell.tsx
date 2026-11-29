@@ -1,17 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import {
-  ArrowLeft,
   ClipboardCheck,
   KeyRound,
   Loader2,
   LogOut,
-  ShieldCheck,
+  Mail,
+  Phone,
 } from "lucide-react";
-import type { EvaluatorWorkspacePayload } from "@/lib/types";
+import type { EvaluatorWorkspacePayload, OtpChannel } from "@/lib/types";
 import { EvaluatorPortal } from "@/components/EvaluatorPortal";
+import { OtpVerifyStep, type OtpChallengeState } from "@/components/OtpVerifyStep";
 import { ReportModal } from "@/components/ReportModal";
 
 export function EvaluatorShell({
@@ -22,13 +22,15 @@ export function EvaluatorShell({
   const [workspace, setWorkspace] = useState<EvaluatorWorkspacePayload | null>(
     initialWorkspace
   );
+  const [channel, setChannel] = useState<OtpChannel>("email");
   const [identifier, setIdentifier] = useState("");
   const [passcode, setPasscode] = useState("");
+  const [challenge, setChallenge] = useState<OtpChallengeState | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [reportTeamId, setReportTeamId] = useState<string | null>(null);
 
-  async function handleLogin(e: React.FormEvent) {
+  async function handleRequestOtp(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError("");
@@ -38,31 +40,33 @@ export function EvaluatorShell({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           role: "evaluator",
+          channel,
           identifier: identifier.trim(),
           password: passcode,
         }),
       });
       const loginData = (await loginRes.json()) as {
         ok?: boolean;
+        challengeId?: string;
+        channel?: OtpChannel;
+        provider?: string;
+        destinationMasked?: string;
         error?: string;
       };
-      if (!loginRes.ok || !loginData.ok) {
+      if (
+        !loginRes.ok ||
+        !loginData.challengeId ||
+        !loginData.channel ||
+        !loginData.destinationMasked
+      ) {
         throw new Error(loginData.error || "Sign in failed");
       }
-
-      const wsRes = await fetch("/api/evaluator/workspace", {
-        cache: "no-store",
+      setChallenge({
+        challengeId: loginData.challengeId,
+        channel: loginData.channel,
+        provider: loginData.provider || "server-console",
+        destinationMasked: loginData.destinationMasked,
       });
-      const wsData = (await wsRes.json()) as {
-        ok?: boolean;
-        workspace?: EvaluatorWorkspacePayload;
-        error?: string;
-      };
-      if (!wsRes.ok || !wsData.workspace) {
-        throw new Error(wsData.error || "Failed to load evaluator workspace");
-      }
-      setWorkspace(wsData.workspace);
-      setPasscode("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication error");
     } finally {
@@ -70,11 +74,29 @@ export function EvaluatorShell({
     }
   }
 
+  async function loadVerifiedWorkspace() {
+    const wsRes = await fetch("/api/evaluator/workspace", {
+      cache: "no-store",
+    });
+    const wsData = (await wsRes.json()) as {
+      ok?: boolean;
+      workspace?: EvaluatorWorkspacePayload;
+      error?: string;
+    };
+    if (!wsRes.ok || !wsData.workspace) {
+      throw new Error(wsData.error || "Failed to load evaluator workspace");
+    }
+    setWorkspace(wsData.workspace);
+    setPasscode("");
+    setChallenge(null);
+  }
+
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
     setWorkspace(null);
     setIdentifier("");
     setPasscode("");
+    setChallenge(null);
   }
 
   if (!workspace) {
@@ -90,79 +112,106 @@ export function EvaluatorShell({
                 Teacher Evaluator Desk
               </h1>
               <p className="text-xs text-slate-600">
-                Sign in to inspect & score your assigned hackathon teams.
+                Two-step Passcode + Gmail/Phone OTP authentication.
               </p>
             </div>
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="mt-5 rounded-2xl border border-rose-400/50 bg-rose-50/85 px-4 py-3 text-xs text-rose-900"
-            >
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleLogin} className="mt-6 space-y-4">
-            <div>
-              <label
-                htmlFor="ev-login-id"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                Evaluator ID or Email
-              </label>
-              <input
-                id="ev-login-id"
-                type="text"
-                required
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="EV-101 or teacher@college.edu"
-                className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="ev-login-pass"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                Passcode
-              </label>
-              <input
-                id="ev-login-pass"
-                type="password"
-                required
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
-                placeholder="Issued by Admin Studio"
-                className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-emerald-500 disabled:opacity-60"
-            >
-              {loading ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <KeyRound className="h-4 w-4" aria-hidden="true" />
+          {!challenge ? (
+            <form onSubmit={handleRequestOtp} className="mt-6 space-y-4">
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-rose-400/50 bg-rose-50/85 px-4 py-3 text-xs text-rose-900"
+                >
+                  {error}
+                </div>
               )}
-              Sign In as Evaluator
-            </button>
-          </form>
 
-          <div className="mt-6 flex items-center justify-between border-t border-white/60 pt-4 text-xs">
-            <Link href="/" className="font-medium text-indigo-700 hover:underline">
-              ← Student Portal
-            </Link>
-            <Link href="/admin" className="font-medium text-slate-700 hover:underline">
-              Admin Studio →
-            </Link>
-          </div>
+              <div className="glass-pill grid grid-cols-2 gap-1 rounded-full p-1">
+                <button
+                  type="button"
+                  onClick={() => setChannel("email")}
+                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                    channel === "email"
+                      ? "bg-emerald-600 text-white shadow-sm"
+                      : "text-slate-700"
+                  }`}
+                >
+                  <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                  OTP to Gmail
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChannel("phone")}
+                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold transition ${
+                    channel === "phone"
+                      ? "bg-emerald-600 text-white shadow-sm"
+                      : "text-slate-700"
+                  }`}
+                >
+                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                  OTP to Phone
+                </button>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="ev-login-id"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Evaluator ID, Email, or Phone
+                </label>
+                <input
+                  id="ev-login-id"
+                  type="text"
+                  required
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="EV-101 or teacher@gmail.com"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="ev-login-pass"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Passcode
+                </label>
+                <input
+                  id="ev-login-pass"
+                  type="password"
+                  required
+                  value={passcode}
+                  onChange={(e) => setPasscode(e.target.value)}
+                  placeholder="Issued by Admin Studio"
+                  className="glass-input mt-1.5 w-full rounded-2xl px-4 py-2.5 font-mono text-xs text-slate-900 placeholder-slate-400"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md transition hover:bg-emerald-500 disabled:opacity-60"
+              >
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                )}
+                Verify Passcode & Send OTP
+              </button>
+            </form>
+          ) : (
+            <OtpVerifyStep
+              expectedRole="evaluator"
+              challenge={challenge}
+              onBack={() => setChallenge(null)}
+              onVerified={loadVerifiedWorkspace}
+            />
+          )}
         </div>
       </div>
     );
@@ -194,30 +243,14 @@ export function EvaluatorShell({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href="/"
-              className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-white/65"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
-              Student Portal
-            </Link>
-            <Link
-              href="/admin"
-              className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-white/65"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
-              Admin Studio
-            </Link>
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-white/75"
-            >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              Sign Out
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold text-rose-700 hover:bg-white/75"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            Sign Out
+          </button>
         </div>
       </header>
 
