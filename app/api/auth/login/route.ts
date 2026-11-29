@@ -12,6 +12,8 @@ import { assertSameOrigin, sanitizeText } from "@/lib/security/validate";
 import { readConfig, recordAuditEvent } from "@/lib/storage";
 import type { OtpChannel, UserRole } from "@/lib/types";
 
+export const maxDuration = 60;
+
 export async function POST(req: Request) {
   if (!assertSameOrigin(req)) {
     return NextResponse.json(

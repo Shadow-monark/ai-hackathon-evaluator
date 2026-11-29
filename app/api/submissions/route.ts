@@ -18,6 +18,8 @@ import { assertSafeExternalUrl, safeExternalFetch } from "@/lib/security/network
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import type { SubmissionInput, SubmissionRow } from "@/lib/types";
 
+export const maxDuration = 60;
+
 export async function GET() {
   const db = await readDatabase();
   return NextResponse.json({

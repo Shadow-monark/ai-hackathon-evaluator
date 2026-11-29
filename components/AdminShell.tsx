@@ -36,11 +36,13 @@ export function AdminShell({
   initialEvaluators,
   initialConfig,
   setupRequired: initialSetupRequired,
+  storageBackend = "filesystem",
 }: {
   initialDatabase: MasterDatabase | null;
   initialEvaluators: EvaluatorAccount[];
   initialConfig: PublicConfigStatus | null;
   setupRequired: boolean;
+  storageBackend?: "upstash-redis" | "temporary-serverless" | "filesystem";
 }) {
   const [view, setView] = useState<AdminView>("overview");
   const [database, setDatabase] = useState<MasterDatabase | null>(initialDatabase);
@@ -247,6 +249,18 @@ export function AdminShell({
               </p>
             </div>
           </div>
+
+          {storageBackend === "temporary-serverless" && (
+            <div
+              role="status"
+              className="mt-4 rounded-2xl border border-amber-400/60 bg-amber-50/90 px-4 py-3 text-[11px] text-amber-950"
+            >
+              <strong>Vercel Setup Tip:</strong> Connect{" "}
+              <span className="font-mono">Upstash Redis</span> in Vercel Storage
+              & set <span className="font-mono">SESSION_SECRET</span> so Admin
+              credentials & OTPs persist across requests.
+            </div>
+          )}
 
           {setupRequired ? (
             <form onSubmit={handleSetupSubmit} className="mt-6 space-y-3.5">
@@ -507,6 +521,19 @@ export function AdminShell({
       </header>
 
       <main className="mx-auto max-w-6xl pb-12">
+        {storageBackend === "temporary-serverless" && (
+          <div
+            role="status"
+            className="mb-4 rounded-2xl border border-amber-400/60 bg-amber-50/90 px-4 py-3 text-xs text-amber-950"
+          >
+            <strong>Temporary Serverless Storage Active:</strong> Add{" "}
+            <span className="font-mono">Upstash Redis</span> from Vercel Project
+            Storage (<span className="font-mono">UPSTASH_REDIS_REST_URL</span> +{" "}
+            <span className="font-mono">UPSTASH_REDIS_REST_TOKEN</span>) and set{" "}
+            <span className="font-mono">SESSION_SECRET</span> so accounts, OTPs,
+            and submissions persist permanently across serverless instances.
+          </div>
+        )}
         {error && (
           <div
             role="alert"

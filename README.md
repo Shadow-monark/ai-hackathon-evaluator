@@ -85,9 +85,10 @@ docker build -t hackeval .
 docker run -p 3000:3000 -v hackeval_data:/data -e SESSION_SECRET=your-secret hackeval
 ```
 
-Once live at `https://your-domain`:
-- **Student Portal:** `https://your-domain/`
-- **Teacher Desk:** `https://your-domain/evaluator`
-- **Admin Portal:** `https://your-domain/admin`
+## Live Deployment
+
+- **Student Portal:** https://ai-hackathon-evaluator-time62135-5451s-projects.vercel.app/
+- **Teacher Desk:** https://ai-hackathon-evaluator-time62135-5451s-projects.vercel.app/evaluator
+- **Admin Portal:** https://ai-hackathon-evaluator-time62135-5451s-projects.vercel.app/admin
 
 > **Note:** Each role maintains its own sign-in session. To switch roles in the same browser, sign out from the current portal first.

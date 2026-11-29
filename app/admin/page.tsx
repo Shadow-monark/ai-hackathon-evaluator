@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AdminShell } from "@/components/AdminShell";
+import { getStorageBackendMode } from "@/lib/atomic-fs";
 import {
   getServerSession,
   isAdminSetupRequired,
@@ -19,6 +20,8 @@ export default async function AdminPage() {
     isAdminSetupRequired(),
   ]);
 
+  const storageBackend = getStorageBackendMode();
+
   if (session?.role !== "admin") {
     return (
       <AdminShell
@@ -26,6 +29,7 @@ export default async function AdminPage() {
         initialEvaluators={[]}
         initialConfig={null}
         setupRequired={setupRequired}
+        storageBackend={storageBackend}
       />
     );
   }
@@ -42,6 +46,7 @@ export default async function AdminPage() {
       initialEvaluators={evaluators}
       initialConfig={toPublicConfigStatus(cfg)}
       setupRequired={false}
+      storageBackend={storageBackend}
     />
   );
 }

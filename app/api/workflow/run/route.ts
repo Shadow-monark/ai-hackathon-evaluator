@@ -3,6 +3,8 @@ import { runWorkflowBatch } from "@/lib/evaluator/runner";
 import { requireApiAuth } from "@/lib/security/auth";
 import { isValidTeamId, sanitizeText } from "@/lib/security/validate";
 
+export const maxDuration = 60;
+
 export async function POST(req: Request) {
   const auth = await requireApiAuth(req, ["admin"]);
   if (!auth.ok) return auth.response;
