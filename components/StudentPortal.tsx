@@ -36,6 +36,7 @@ interface StudentPortalProps {
   mode: "submit" | "track";
   leaderboard: PublicLeaderboardEntry[];
   submittedCount: number;
+  myTeams?: UnlockedTeamData[];
   unlockedTeam: UnlockedTeamData | null;
   onTeamUnlocked: (data: UnlockedTeamData) => void;
   onSwitchMode: (mode: "submit" | "track") => void;
@@ -78,6 +79,7 @@ export function StudentPortal({
   mode,
   leaderboard,
   submittedCount,
+  myTeams = [],
   unlockedTeam,
   onTeamUnlocked,
   onSwitchMode,
@@ -332,6 +334,39 @@ export function StudentPortal({
               Load Team Scorecard
             </button>
           </form>
+
+          {myTeams.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-slate-600">
+                Your Saved Team{myTeams.length > 1 ? "s" : ""}:
+              </span>
+              {myTeams.map((entry) => {
+                const isSelected =
+                  activeSub?.Team_ID === entry.submission.Team_ID;
+                return (
+                  <button
+                    key={entry.submission.Team_ID}
+                    type="button"
+                    onClick={() => {
+                      setLookupTeamId(entry.submission.Team_ID);
+                      setLookupError("");
+                      onTeamUnlocked(entry);
+                    }}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 font-mono text-xs font-semibold transition ${
+                      isSelected
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "glass-pill text-slate-700 hover:bg-white/80"
+                    }`}
+                  >
+                    <span>{entry.submission.Team_ID}</span>
+                    <span className="font-sans font-normal opacity-90">
+                      · {entry.submission.Team_Name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {lookupError && (
             <p

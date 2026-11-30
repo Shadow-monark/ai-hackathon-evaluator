@@ -36,6 +36,7 @@ export function StudentShell({
   hasGeminiKey,
   otpChannels = { emailReady: false, phoneReady: false },
   initialUnlockedTeam,
+  initialMyTeams,
 }: {
   initialSession: StudentSessionView | null;
   initialLeaderboard: PublicLeaderboardEntry[];
@@ -43,6 +44,7 @@ export function StudentShell({
   hasGeminiKey: boolean;
   otpChannels?: { emailReady: boolean; phoneReady: boolean };
   initialUnlockedTeam: UnlockedTeamData | null;
+  initialMyTeams?: UnlockedTeamData[];
 }) {
   const router = useRouter();
   const [studentSession, setStudentSession] = useState<StudentSessionView | null>(
@@ -65,10 +67,16 @@ export function StudentShell({
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState("");
 
-  const [mode, setMode] = useState<"submit" | "track">("submit");
+  const resolvedInitialTeams =
+    initialMyTeams ?? (initialUnlockedTeam ? [initialUnlockedTeam] : []);
+  const [mode, setMode] = useState<"submit" | "track">(
+    initialUnlockedTeam ? "track" : "submit"
+  );
   const [leaderboard, setLeaderboard] =
     useState<PublicLeaderboardEntry[]>(initialLeaderboard);
   const [totalCount, setTotalCount] = useState<number>(submittedCount);
+  const [myTeams, setMyTeams] =
+    useState<UnlockedTeamData[]>(resolvedInitialTeams);
   const [unlockedTeam, setUnlockedTeam] = useState<UnlockedTeamData | null>(
     initialUnlockedTeam
   );
@@ -96,6 +104,29 @@ export function StudentShell({
     }
   }, []);
 
+  const hydrateMyTeamsAfterLogin = useCallback(async () => {
+    try {
+      const res = await fetch("/api/student/lookup", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        teams?: UnlockedTeamData[];
+      };
+      if (data.ok && Array.isArray(data.teams)) {
+        setMyTeams(data.teams);
+        if (data.teams.length > 0) {
+          setUnlockedTeam(data.teams[0]);
+          setMode("track");
+        } else {
+          setUnlockedTeam(null);
+          setMode("submit");
+        }
+      }
+    } catch {
+      // Non-fatal: student can still use lookup or submit manually
+    }
+  }, []);
+
   async function handlePasswordSignIn(e: React.FormEvent) {
     e.preventDefault();
     setAuthLoading(true);
@@ -119,6 +150,7 @@ export function StudentShell({
       if (!res.ok || !data.ok || !data.session) {
         throw new Error(data.error || "Sign in failed");
       }
+      await Promise.all([hydrateMyTeamsAfterLogin(), refreshPublicStandings()]);
       setStudentSession({
         id: data.session.id,
         name: data.session.name,
@@ -182,6 +214,7 @@ export function StudentShell({
       if (!data.session) {
         throw new Error("Registration did not return a session");
       }
+      await Promise.all([hydrateMyTeamsAfterLogin(), refreshPublicStandings()]);
       setStudentSession({
         id: data.session.id,
         name: data.session.name,
@@ -242,7 +275,10 @@ export function StudentShell({
       body: JSON.stringify({ role: "student" }),
     });
     setStudentSession(null);
+    setMyTeams([]);
     setUnlockedTeam(null);
+    setMode("submit");
+    setAuthTab("signin");
     setChallenge(null);
     setContact("");
     setPassword("");
@@ -251,9 +287,13 @@ export function StudentShell({
 
   const handleSubmittedSuccess = useCallback(
     async (submission: SubmissionRow, hasReport = false) => {
-      setUnlockedTeam({
-        submission,
-        hasReport,
+      const updatedEntry: UnlockedTeamData = { submission, hasReport };
+      setUnlockedTeam(updatedEntry);
+      setMyTeams((prev) => {
+        const rest = prev.filter(
+          (item) => item.submission.Team_ID !== submission.Team_ID
+        );
+        return [updatedEntry, ...rest];
       });
       await refreshPublicStandings();
     },
@@ -330,7 +370,11 @@ export function StudentShell({
                 setChallenge(null);
                 setAuthError("");
               }}
-              onVerified={({ session }) => {
+              onVerified={async ({ session }) => {
+                await Promise.all([
+                  hydrateMyTeamsAfterLogin(),
+                  refreshPublicStandings(),
+                ]);
                 setStudentSession({
                   id: session.id,
                   name: session.name,
@@ -705,9 +749,11 @@ export function StudentShell({
 
       <main className="mx-auto max-w-5xl pb-12">
         <StudentPortal
+          key={studentSession.id}
           mode={mode}
           leaderboard={leaderboard}
           submittedCount={totalCount}
+          myTeams={myTeams}
           unlockedTeam={unlockedTeam}
           onTeamUnlocked={setUnlockedTeam}
           onSwitchMode={setMode}

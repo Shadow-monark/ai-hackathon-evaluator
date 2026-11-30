@@ -1,10 +1,10 @@
 import { StudentShell } from "@/components/StudentShell";
 import { getServerSession } from "@/lib/security/auth";
 import {
+  findStudentOwnedTeams,
   readConfig,
   readDatabase,
   toPublicLeaderboard,
-  toStudentSafeSubmission,
 } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
@@ -21,10 +21,10 @@ export default async function Home() {
     ? session.verifiedContact || session.sub
     : "";
 
-  const mySubmission =
+  const myTeams =
     isStudent && studentContact
-      ? db.submissions.find((s) => s.Owner_Contact === studentContact) ?? null
-      : null;
+      ? findStudentOwnedTeams(db, studentContact)
+      : [];
 
   return (
     <StudentShell
@@ -48,14 +48,8 @@ export default async function Home() {
           cfg.twilioAccountSid && cfg.twilioAuthToken && cfg.twilioFromNumber
         ),
       }}
-      initialUnlockedTeam={
-        mySubmission
-          ? {
-              submission: toStudentSafeSubmission(mySubmission),
-              hasReport: Boolean(db.reports[mySubmission.Team_ID]),
-            }
-          : null
-      }
+      initialUnlockedTeam={myTeams[0] ?? null}
+      initialMyTeams={myTeams}
     />
   );
 }

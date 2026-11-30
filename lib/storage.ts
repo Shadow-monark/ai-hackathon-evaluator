@@ -130,6 +130,28 @@ export function toStudentSafeSubmission(row: SubmissionRow): SubmissionRow {
   };
 }
 
+export function isSubmissionOwnedByContact(
+  row: SubmissionRow,
+  contact: string
+): boolean {
+  const cleanContact = contact.trim().toLowerCase();
+  const cleanOwner = (row.Owner_Contact || "").trim().toLowerCase();
+  return Boolean(cleanContact && cleanOwner && cleanOwner === cleanContact);
+}
+
+export function findStudentOwnedTeams(
+  db: MasterDatabase,
+  contact: string
+): Array<{ submission: SubmissionRow; hasReport: boolean }> {
+  if (!contact.trim()) return [];
+  return db.submissions
+    .filter((s) => isSubmissionOwnedByContact(s, contact))
+    .map((sub) => ({
+      submission: toStudentSafeSubmission(sub),
+      hasReport: Boolean(db.reports[sub.Team_ID]),
+    }));
+}
+
 export function toPublicLeaderboard(db: MasterDatabase): PublicLeaderboardEntry[] {
   const rankMap = new Map<string, number>();
   for (const row of db.leaderboard) {

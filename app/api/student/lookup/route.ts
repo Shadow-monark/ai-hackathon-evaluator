@@ -7,10 +7,33 @@ import { parseJsonBody } from "@/lib/security/http";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { sanitizeText } from "@/lib/security/validate";
 import {
+  findStudentOwnedTeams,
+  isSubmissionOwnedByContact,
   readDatabase,
   recordAuditEvent,
   toStudentSafeSubmission,
 } from "@/lib/storage";
+
+export async function GET(req: Request) {
+  const auth = await requireApiAuth(req, ["student", "admin"]);
+  if (!auth.ok) return auth.response;
+
+  const db = await readDatabase();
+  const callerContact = auth.session.verifiedContact || auth.session.sub;
+
+  const teams =
+    auth.session.role === "admin"
+      ? db.submissions.map((sub) => ({
+          submission: sub,
+          hasReport: Boolean(db.reports[sub.Team_ID]),
+        }))
+      : findStudentOwnedTeams(db, callerContact);
+
+  return NextResponse.json({
+    ok: true,
+    teams,
+  });
+}
 
 export async function POST(req: Request) {
   const auth = await requireApiAuth(req, ["student", "admin"]);
@@ -57,7 +80,7 @@ export async function POST(req: Request) {
   const callerContact = auth.session.verifiedContact || auth.session.sub;
   const isOwner =
     auth.session.role === "admin" ||
-    (submission.Owner_Contact && submission.Owner_Contact === callerContact);
+    isSubmissionOwnedByContact(submission, callerContact);
 
   if (!isOwner) {
     const passCheck = teamPasscode

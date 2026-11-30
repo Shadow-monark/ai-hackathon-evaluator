@@ -111,12 +111,14 @@ export async function POST(req: Request) {
   const currentDb = await readDatabase();
   const prevTeam = currentDb.submissions.find((s) => s.Team_ID === teamId) ?? null;
   const callerContact = auth.session.verifiedContact || auth.session.sub;
+  const callerContactNorm = callerContact.trim().toLowerCase();
+  const prevOwnerNorm = (prevTeam?.Owner_Contact || "").trim().toLowerCase();
 
   if (
     prevTeam &&
     auth.session.role !== "admin" &&
-    prevTeam.Owner_Contact &&
-    prevTeam.Owner_Contact !== callerContact
+    prevOwnerNorm &&
+    prevOwnerNorm !== callerContactNorm
   ) {
     await mutateDatabase((db) => {
       appendAuditLog(db, {
@@ -141,8 +143,8 @@ export async function POST(req: Request) {
   const isVerifiedOwner =
     Boolean(prevTeam) &&
     auth.session.role === "student" &&
-    Boolean(prevTeam?.Owner_Contact) &&
-    prevTeam?.Owner_Contact === callerContact;
+    Boolean(prevOwnerNorm) &&
+    prevOwnerNorm === callerContactNorm;
 
   if (passcode) {
     const passcodeCheck = await registerOrVerifyTeamPasscode({

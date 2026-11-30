@@ -14,6 +14,7 @@ import {
 import { computeAnalyticsAndLeaderboard } from "@/lib/evaluator/analytics";
 import {
   createEmptyDatabase,
+  findStudentOwnedTeams,
   toPublicLeaderboard,
   toStudentSafeSubmission,
 } from "@/lib/storage";
@@ -192,6 +193,26 @@ describe("validation, batching & zero fake data guarantees", () => {
       QA_Issues: "Missing GitHub URL",
     });
     expect(toStudentSafeSubmission(incompleteSub).QA_Issues).toBe("Missing GitHub URL");
+  });
+
+  it("restores all teams owned by a returning student case-insensitively", () => {
+    const db = createEmptyDatabase();
+    db.submissions.push(
+      makeSubmission({
+        Team_ID: "TEAM-A",
+        Owner_Contact: "Riya@gmail.com",
+        QA_Issues: "Gemini API key not configured — pending",
+      }),
+      makeSubmission({
+        Team_ID: "TEAM-B",
+        Owner_Contact: "other@gmail.com",
+      })
+    );
+    const teams = findStudentOwnedTeams(db, "riya@gmail.com");
+    expect(teams).toHaveLength(1);
+    expect(teams[0].submission.Team_ID).toBe("TEAM-A");
+    expect(teams[0].submission.QA_Issues).not.toMatch(/gemini api key/i);
+    expect(findStudentOwnedTeams(db, "")).toEqual([]);
   });
 });
 
