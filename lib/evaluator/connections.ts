@@ -1,4 +1,5 @@
 import type { ConnectionCheckItem, RuntimeConfig } from "@/lib/types";
+import { buildGeminiCandidateModels } from "@/lib/evaluator/ai-scoring";
 import { assertSafeExternalUrl } from "@/lib/security/network";
 import {
   testAgentMailConnection,
@@ -37,41 +38,56 @@ export async function testAllConnections(
           detail: "No GEMINI_API_KEY configured — add key to enable AI pre-scoring.",
         };
       }
-      const modelPath = cfg.geminiModel.startsWith("models/")
-        ? cfg.geminiModel
-        : `models/${cfg.geminiModel}`;
-      try {
-        const { res, latencyMs } = await timedProbe(
-          `https://generativelanguage.googleapis.com/v1beta/${modelPath}:generateContent?key=${encodeURIComponent(cfg.geminiApiKey.trim())}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ role: "user", parts: [{ text: "Respond with OK" }] }],
-              generationConfig: { maxOutputTokens: 8, temperature: 0 },
-            }),
+      const candidates = buildGeminiCandidateModels(cfg.geminiModel);
+      let lastStatus = "Unreachable";
+      let lastLatency = 0;
+      let lastDetail = "Gemini API key or model rejected probe.";
+
+      for (const candidate of candidates) {
+        const modelPath = `models/${candidate}`;
+        try {
+          const { res, latencyMs } = await timedProbe(
+            `https://generativelanguage.googleapis.com/v1beta/${modelPath}:generateContent?key=${encodeURIComponent(cfg.geminiApiKey.trim())}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ role: "user", parts: [{ text: "Respond with OK" }] }],
+                generationConfig: { maxOutputTokens: 128, temperature: 0 },
+              }),
+            },
+            8000
+          );
+          if (res.ok) {
+            return {
+              service: "gemini",
+              configured: true,
+              ok: true,
+              status: `Connected (${res.status})`,
+              latencyMs,
+              detail: `Model ${candidate} responded cleanly.`,
+            };
           }
-        );
-        return {
-          service: "gemini",
-          configured: true,
-          ok: res.ok,
-          status: res.ok ? `Connected (${res.status})` : `HTTP ${res.status}`,
-          latencyMs,
-          detail: res.ok
-            ? `Model ${cfg.geminiModel} responded cleanly.`
-            : "Gemini API key or model rejected probe.",
-        };
-      } catch (err) {
-        return {
-          service: "gemini",
-          configured: true,
-          ok: false,
-          status: "Unreachable",
-          latencyMs: 0,
-          detail: err instanceof Error ? err.message : "Network failure",
-        };
+          lastStatus = `HTTP ${res.status}`;
+          lastLatency = latencyMs;
+          lastDetail = `Model ${candidate} returned HTTP ${res.status}.`;
+          if (res.status !== 404 && res.status !== 429 && res.status < 500) {
+            break;
+          }
+        } catch (err) {
+          lastStatus = "Unreachable";
+          lastDetail = err instanceof Error ? err.message : "Network failure";
+        }
       }
+
+      return {
+        service: "gemini",
+        configured: true,
+        ok: false,
+        status: lastStatus,
+        latencyMs: lastLatency,
+        detail: lastDetail,
+      };
     })(),
 
     // 2. GitHub API

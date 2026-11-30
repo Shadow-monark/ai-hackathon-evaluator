@@ -186,7 +186,7 @@ export async function readConfig(): Promise<RuntimeConfig> {
     geminiModel: pickNonEmpty(
       fileCfg.geminiModel,
       process.env.GEMINI_MODEL,
-      "gemini-2.5-flash"
+      "gemini-3.5-flash-lite"
     ),
     githubToken: pickNonEmpty(fileCfg.githubToken, process.env.GITHUB_TOKEN),
     browserlessToken: pickNonEmpty(

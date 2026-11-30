@@ -48,7 +48,7 @@ export function WorkflowConfigModal({
 }: WorkflowConfigModalProps) {
   const [geminiApiKey, setGeminiApiKey] = useState("");
   const [geminiModel, setGeminiModel] = useState(
-    config.geminiModel || "gemini-2.5-flash"
+    config.geminiModel || "gemini-3.5-flash-lite"
   );
   const [githubToken, setGithubToken] = useState("");
   const [browserlessToken, setBrowserlessToken] = useState("");
@@ -455,7 +455,7 @@ export function WorkflowConfigModal({
                     type="text"
                     value={geminiModel}
                     onChange={(e) => setGeminiModel(e.target.value)}
-                    placeholder="gemini-2.5-flash"
+                    placeholder="gemini-3.5-flash-lite"
                     className="glass-input mt-1.5 w-full rounded-2xl px-3.5 py-2 font-mono text-xs text-slate-900"
                   />
                 </div>

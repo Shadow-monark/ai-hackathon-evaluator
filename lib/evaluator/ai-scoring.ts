@@ -92,14 +92,51 @@ export function classifyScore(score: number): string {
   return "Poor";
 }
 
-async function callGemini(params: {
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const GEMINI_FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+  "gemini-3.8-flash",
+  "gemini-flash-latest",
+] as const;
+
+export function buildGeminiCandidateModels(preferred?: string): string[] {
+  const clean = preferred?.trim().replace(/^models\//, "");
+  const list = clean ? [clean, ...GEMINI_FALLBACK_MODELS] : [...GEMINI_FALLBACK_MODELS];
+  return Array.from(new Set(list));
+}
+
+function extractGeminiPartText(json: unknown): string {
+  const data = json as {
+    candidates?: Array<{
+      content?: {
+        parts?: Array<{ text?: unknown; thought?: unknown }>;
+      };
+    }>;
+  };
+  const parts = data.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return "";
+  const nonThought = parts.find(
+    (p) => !p.thought && typeof p.text === "string" && p.text.trim().length > 0
+  );
+  if (nonThought && typeof nonThought.text === "string") {
+    return nonThought.text;
+  }
+  const anyText = parts.find(
+    (p) => typeof p.text === "string" && p.text.trim().length > 0
+  );
+  return anyText && typeof anyText.text === "string" ? anyText.text : "";
+}
+
+async function callGeminiSingleModel(params: {
   apiKey: string;
   model: string;
   prompt: string;
   systemInstruction?: string;
   jsonMode?: boolean;
   maxOutputTokens?: number;
-}): Promise<string> {
+  timeoutMs?: number;
+}): Promise<{ ok: true; text: string } | { ok: false; status: number; message: string; retryable: boolean }> {
   const modelPath = params.model.startsWith("models/")
     ? params.model
     : `models/${params.model}`;
@@ -120,26 +157,70 @@ async function callGemini(params: {
     };
   }
 
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(25000),
-  });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 200)}`);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(params.timeoutMs ?? 15000),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      const retryable = res.status === 404 || res.status === 429 || res.status >= 500;
+      return {
+        ok: false,
+        status: res.status,
+        message: `Gemini HTTP ${res.status} (${params.model}): ${errText.slice(0, 200)}`,
+        retryable,
+      };
+    }
+    const json = await res.json();
+    const text = extractGeminiPartText(json);
+    if (!text) {
+      return {
+        ok: false,
+        status: 502,
+        message: `Gemini returned empty response (${params.model})`,
+        retryable: true,
+      };
+    }
+    return { ok: true, text };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      message: err instanceof Error ? err.message : `Gemini request failed (${params.model})`,
+      retryable: true,
+    };
   }
-  const json = (await res.json()) as {
-    candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
-    }>;
-  };
-  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-  if (!text) {
-    throw new Error("Gemini returned empty response");
+}
+
+async function callGemini(params: {
+  apiKey: string;
+  model: string;
+  prompt: string;
+  systemInstruction?: string;
+  jsonMode?: boolean;
+  maxOutputTokens?: number;
+}): Promise<string> {
+  const candidates = buildGeminiCandidateModels(params.model);
+  let lastMessage = "Gemini request failed";
+
+  for (const candidate of candidates) {
+    const attempt = await callGeminiSingleModel({
+      ...params,
+      model: candidate,
+    });
+    if (attempt.ok) {
+      return attempt.text;
+    }
+    lastMessage = attempt.message;
+    if (!attempt.retryable) {
+      break;
+    }
   }
-  return text;
+
+  throw new Error(lastMessage);
 }
 
 function scorePromptMetric(
@@ -286,7 +367,7 @@ export async function runEvaluators(params: {
 }): Promise<EvaluatorRunOutcome> {
   const { submission, repoEvidence, websiteEvidence } = params;
   const apiKey = params.geminiApiKey?.trim() ?? "";
-  const model = params.geminiModel?.trim() || "gemini-2.5-flash";
+  const model = params.geminiModel?.trim() || DEFAULT_GEMINI_MODEL;
   const deterministicClear = buildDeterministicClearAnalysis(
     submission.Frontend_Prompt,
     submission.Backend_Prompt
@@ -566,7 +647,7 @@ export async function synthesizeReport(params: {
     try {
       reportText = await callGemini({
         apiKey: params.geminiApiKey.trim(),
-        model: params.geminiModel?.trim() || "gemini-2.5-flash",
+        model: params.geminiModel?.trim() || DEFAULT_GEMINI_MODEL,
         systemInstruction:
           "Academic hackathon report writer. Use ONLY the supplied JSON to write a clear, constructive plain-text evaluation report with 11 headings (Team Details, Overall Score, Component Breakdown, Frontend, Backend, Frontend CLEAR, Backend CLEAR, Strengths, Improvements, Top 3 Recommendations, Confidence & QA). Never invent data.",
         prompt: qa.full_evaluation_payload,

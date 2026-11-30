@@ -6,7 +6,11 @@ import {
   validateSubmission,
 } from "@/lib/evaluator/validation";
 import { computeDeterministicScores } from "@/lib/evaluator/evidence";
-import { computeQaAndTotals, runEvaluators } from "@/lib/evaluator/ai-scoring";
+import {
+  buildGeminiCandidateModels,
+  computeQaAndTotals,
+  runEvaluators,
+} from "@/lib/evaluator/ai-scoring";
 import { computeAnalyticsAndLeaderboard } from "@/lib/evaluator/analytics";
 import {
   createEmptyDatabase,
@@ -103,6 +107,28 @@ describe("validation, batching & zero fake data guarantees", () => {
     });
     expect(out.status).toBe("not-configured");
     expect(out.engineMode).toBe("deterministic");
+  });
+
+  it("orders Gemini candidate fallback models cleanly without duplicates", () => {
+    expect(buildGeminiCandidateModels("")).toEqual([
+      "gemini-3.5-flash-lite",
+      "gemini-flash-lite-latest",
+      "gemini-3.8-flash",
+      "gemini-flash-latest",
+    ]);
+    expect(buildGeminiCandidateModels("models/gemini-2.5-flash")).toEqual([
+      "gemini-2.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-flash-lite-latest",
+      "gemini-3.8-flash",
+      "gemini-flash-latest",
+    ]);
+    expect(buildGeminiCandidateModels("gemini-3.5-flash-lite")).toEqual([
+      "gemini-3.5-flash-lite",
+      "gemini-flash-lite-latest",
+      "gemini-3.8-flash",
+      "gemini-flash-latest",
+    ]);
   });
 
   it("filters only pending statuses and caps batch at 5", () => {
