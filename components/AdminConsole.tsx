@@ -577,12 +577,27 @@ export function AdminConsole({
                             type="button"
                             disabled={running}
                             onClick={async () => {
-                              await fetch("/api/submissions", {
-                                method: "PATCH",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ teamId: row.Team_ID }),
-                              });
-                              await onRefresh();
+                              setAdminMessage("");
+                              try {
+                                const res = await fetch("/api/submissions", {
+                                  method: "PATCH",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ teamId: row.Team_ID }),
+                                });
+                                const data = (await res.json().catch(() => ({}))) as {
+                                  ok?: boolean;
+                                  error?: string;
+                                };
+                                if (!res.ok || !data.ok) {
+                                  throw new Error(data.error || "Failed to re-queue team");
+                                }
+                                setAdminMessage(`Marked ${row.Team_ID} as Retry Pending.`);
+                                await onRefresh();
+                              } catch (err) {
+                                setAdminMessage(
+                                  err instanceof Error ? err.message : "Failed to re-queue team"
+                                );
+                              }
                             }}
                             className="glass-pill cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-white/65 disabled:opacity-50"
                           >

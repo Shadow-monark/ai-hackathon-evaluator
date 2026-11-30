@@ -162,7 +162,7 @@ async function callGeminiSingleModel(params: {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(params.timeoutMs ?? 15000),
+      signal: AbortSignal.timeout(params.timeoutMs ?? 10000),
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
@@ -204,12 +204,17 @@ async function callGemini(params: {
   maxOutputTokens?: number;
 }): Promise<string> {
   const candidates = buildGeminiCandidateModels(params.model);
+  const startedAt = Date.now();
   let lastMessage = "Gemini request failed";
 
   for (const candidate of candidates) {
+    const remainingMs = 24000 - (Date.now() - startedAt);
+    if (remainingMs <= 1500) break;
+
     const attempt = await callGeminiSingleModel({
       ...params,
       model: candidate,
+      timeoutMs: Math.min(10000, remainingMs),
     });
     if (attempt.ok) {
       return attempt.text;
