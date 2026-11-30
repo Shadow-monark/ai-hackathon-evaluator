@@ -4,6 +4,7 @@ import { getStorageBackendMode } from "@/lib/atomic-fs";
 import {
   getServerSession,
   isAdminSetupRequired,
+  listRegisteredStudentsForAdmin,
 } from "@/lib/security/auth";
 import { readConfig, readDatabase, toPublicConfigStatus } from "@/lib/storage";
 
@@ -15,7 +16,7 @@ export const metadata: Metadata = {
 
 export default async function AdminPage() {
   const [session, setupRequired, cfg] = await Promise.all([
-    getServerSession(),
+    getServerSession("admin"),
     isAdminSetupRequired(),
     readConfig(),
   ]);
@@ -33,6 +34,7 @@ export default async function AdminPage() {
       <AdminShell
         initialDatabase={null}
         initialConfig={null}
+        initialStudents={[]}
         setupRequired={setupRequired}
         storageBackend={storageBackend}
         otpChannels={otpChannels}
@@ -40,12 +42,16 @@ export default async function AdminPage() {
     );
   }
 
-  const database = await readDatabase();
+  const [database, students] = await Promise.all([
+    readDatabase(),
+    listRegisteredStudentsForAdmin(),
+  ]);
 
   return (
     <AdminShell
       initialDatabase={database}
       initialConfig={toPublicConfigStatus(cfg)}
+      initialStudents={students}
       setupRequired={false}
       storageBackend={storageBackend}
       otpChannels={otpChannels}

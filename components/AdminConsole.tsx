@@ -9,9 +9,12 @@ import {
   Database,
   Download,
   ExternalLink,
+  FileJson,
+  FileSpreadsheet,
   FileText,
   GitBranch,
   Globe,
+  HardDrive,
   Layers,
   Loader2,
   Play,
@@ -19,8 +22,10 @@ import {
   ShieldAlert,
   Terminal,
   Trash2,
+  Users,
 } from "lucide-react";
 import type {
+  AdminStudentView,
   ClearBreakdown,
   MasterDatabase,
   WorkflowRunLog,
@@ -37,12 +42,15 @@ export type AdminView =
   | "submissions"
   | "facultyReview"
   | "leaderboard"
+  | "students"
   | "aiDetails"
   | "audit";
 
 interface AdminConsoleProps {
   view: AdminView;
   database: MasterDatabase;
+  students: AdminStudentView[];
+  storageBackend: "upstash-redis" | "temporary-serverless" | "filesystem";
   latestRun: WorkflowRunLog | null;
   onRefresh: () => Promise<void>;
   onRunBatch: (teamId?: string) => Promise<void>;
@@ -54,6 +62,8 @@ interface AdminConsoleProps {
 export function AdminConsole({
   view,
   database,
+  students,
+  storageBackend,
   latestRun,
   onRefresh,
   onRunBatch,
@@ -66,6 +76,9 @@ export function AdminConsole({
     Record<string, { score: string; reviewer: string; comments: string }>
   >({});
   const [approvingTeam, setApprovingTeam] = useState<string | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<
+    "xlsx" | "csv" | "json" | null
+  >(null);
   const [adminMessage, setAdminMessage] = useState<string>("");
 
   const latestAnalytics =
@@ -114,6 +127,44 @@ export function AdminConsole({
       setAdminMessage(err instanceof Error ? err.message : "Failed to approve");
     } finally {
       setApprovingTeam(null);
+    }
+  }
+
+  async function handleExport(format: "xlsx" | "csv" | "json") {
+    setExportingFormat(format);
+    setAdminMessage("");
+    try {
+      const res = await fetch(`/api/admin/export?format=${format}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const errPayload = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(errPayload.error || `Export failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const ext = format;
+      const fileName =
+        format === "xlsx"
+          ? `hackeval-hackathon-data-${dateStamp}.xlsx`
+          : format === "csv"
+            ? `hackeval-teams-${dateStamp}.csv`
+            : `hackeval-backup-${dateStamp}.json`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      setAdminMessage(
+        `Downloaded ${fileName} (${database.submissions.length} teams, ${students.length} students, .${ext}).`
+      );
+    } catch (err) {
+      setAdminMessage(err instanceof Error ? err.message : "Export failed");
+    } finally {
+      setExportingFormat(null);
     }
   }
 
@@ -202,6 +253,19 @@ export function AdminConsole({
                 </button>
                 <button
                   type="button"
+                  disabled={exportingFormat !== null}
+                  onClick={() => void handleExport("xlsx")}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:opacity-60"
+                >
+                  {exportingFormat === "xlsx" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  Export Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
                   disabled={running}
                   onClick={() => {
                     if (
@@ -247,6 +311,79 @@ export function AdminConsole({
                   </p>
                 </div>
               ))}
+            </div>
+          </section>
+
+          <section className="glass-widget rounded-[28px] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                  <HardDrive className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+                  Data Storage &amp; One-Click Exports
+                </h3>
+                <p className="mt-1 text-xs text-slate-600">
+                  Active storage:{" "}
+                  <span className="font-mono font-semibold text-indigo-700">
+                    {storageBackend}
+                  </span>{" "}
+                  ·{" "}
+                  {storageBackend === "upstash-redis" ? (
+                    <>
+                      Upstash Redis keys:{" "}
+                      <span className="font-mono">
+                        hackeval:master-database, hackeval:auth, hackeval:config
+                      </span>
+                    </>
+                  ) : storageBackend === "temporary-serverless" ? (
+                    <>
+                      Temporary serverless{" "}
+                      <span className="font-mono">/tmp/hackeval-data</span> (connect
+                      Upstash Redis for permanent persistence)
+                    </>
+                  ) : (
+                    <>
+                      Local JSON files:{" "}
+                      <span className="font-mono">
+                        data/master-database.json, data/auth.json, data/config.json
+                      </span>
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={exportingFormat !== null}
+                  onClick={() => void handleExport("xlsx")}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:opacity-60"
+                >
+                  {exportingFormat === "xlsx" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  Excel Workbook (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingFormat !== null}
+                  onClick={() => void handleExport("csv")}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/80 px-4 py-2 text-xs font-semibold text-slate-800 transition hover:bg-white disabled:opacity-60"
+                >
+                  <Download className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
+                  All Teams CSV
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingFormat !== null}
+                  onClick={() => void handleExport("json")}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/80 px-4 py-2 text-xs font-semibold text-slate-800 transition hover:bg-white disabled:opacity-60"
+                >
+                  <FileJson className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
+                  Full JSON Backup
+                </button>
+              </div>
             </div>
           </section>
 
@@ -318,23 +455,34 @@ export function AdminConsole({
               </p>
             </div>
 
-            <div className="glass-pill flex flex-wrap gap-1.5 rounded-full p-1">
-              {["ALL", "Pending", "Evaluated", "Approved", "Review Required", "Incomplete"].map(
-                (st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setStatusFilter(st)}
-                    className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition ${
-                      statusFilter === st
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : "text-slate-600 hover:text-slate-950"
-                    }`}
-                  >
-                    {st === "ALL" ? "All" : st}
-                  </button>
-                )
-              )}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="glass-pill flex flex-wrap gap-1.5 rounded-full p-1">
+                {["ALL", "Pending", "Evaluated", "Approved", "Review Required", "Incomplete"].map(
+                  (st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStatusFilter(st)}
+                      className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition ${
+                        statusFilter === st
+                          ? "bg-indigo-600 text-white shadow-sm"
+                          : "text-slate-600 hover:text-slate-950"
+                      }`}
+                    >
+                      {st === "ALL" ? "All" : st}
+                    </button>
+                  )
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={exportingFormat !== null}
+                onClick={() => void handleExport("xlsx")}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:opacity-60"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                Export Excel
+              </button>
             </div>
           </div>
 
@@ -616,14 +764,25 @@ export function AdminConsole({
                   Ranked by Final Score (Admin Adjusted overrides AI score), then Prompt & CLEAR.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={exportLeaderboardCsv}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/80 px-4 py-2 text-xs font-semibold text-slate-800 transition hover:bg-white"
-              >
-                <Download className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
-                Export CSV
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={exportingFormat !== null}
+                  onClick={() => void handleExport("xlsx")}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:opacity-60"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                  Export Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  onClick={exportLeaderboardCsv}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/80 px-4 py-2 text-xs font-semibold text-slate-800 transition hover:bg-white"
+                >
+                  <Download className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
+                  Export CSV
+                </button>
+              </div>
             </div>
 
             {database.leaderboard.length === 0 ? (
@@ -697,6 +856,137 @@ export function AdminConsole({
             </div>
           </section>
         </div>
+      )}
+
+      {view === "students" && (
+        <section className="glass-widget space-y-5 rounded-[32px] p-6 sm:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+                <Users className="h-5 w-5 text-indigo-600" aria-hidden="true" />
+                Registered Students ({students.length})
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Verified student accounts stored in{" "}
+                <span className="font-mono">
+                  {storageBackend === "upstash-redis" ? "hackeval:auth" : "auth.json"}
+                </span>{" "}
+                and their linked team submissions.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={exportingFormat !== null}
+                onClick={() => void handleExport("xlsx")}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:opacity-60"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                Export Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                onClick={() => void onRefresh()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-4 py-2 text-xs font-medium text-slate-700 transition hover:bg-white"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {students.length === 0 ? (
+            <div className="glass-subwidget rounded-2xl p-10 text-center text-sm text-slate-500">
+              No student accounts registered yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200/70 text-[11px] uppercase tracking-wider text-slate-500">
+                    <th className="px-3 py-2.5">Student</th>
+                    <th className="px-3 py-2.5">Contact</th>
+                    <th className="px-3 py-2.5">Auth</th>
+                    <th className="px-3 py-2.5">Submitted Team(s)</th>
+                    <th className="px-3 py-2.5">Last Login</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/50">
+                  {students.map((st) => {
+                    const contactKey = st.email || st.phone;
+                    const linkedTeams = database.submissions.filter(
+                      (s) =>
+                        Boolean(contactKey) && s.Owner_Contact === contactKey
+                    );
+                    return (
+                      <tr key={st.id} className="align-top">
+                        <td className="px-3 py-3 font-semibold text-slate-900">
+                          {st.name}
+                        </td>
+                        <td className="px-3 py-3 font-mono text-slate-700">
+                          {st.email && <p>{st.email}</p>}
+                          {st.phone && <p>{st.phone}</p>}
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            {st.emailVerified && (
+                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                OTP Verified
+                              </span>
+                            )}
+                            {st.hasPassword && (
+                              <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                                Password
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3">
+                          {linkedTeams.length === 0 ? (
+                            <span className="text-slate-400">No submission yet</span>
+                          ) : (
+                            <div className="space-y-1">
+                              {linkedTeams.map((team) => {
+                                const score =
+                                  team.Faculty_Adjusted_Score !== ""
+                                    ? team.Faculty_Adjusted_Score
+                                    : team.Total_Score;
+                                return (
+                                  <div
+                                    key={team.Team_ID}
+                                    className="flex flex-wrap items-center gap-2"
+                                  >
+                                    <span className="font-mono font-semibold text-indigo-700">
+                                      {team.Team_ID}
+                                    </span>
+                                    <span className="text-slate-700">
+                                      {team.Team_Name}
+                                    </span>
+                                    <StatusPill status={team.Evaluation_Status} />
+                                    {score !== "" && (
+                                      <span className="font-mono font-bold text-emerald-700">
+                                        {score}/100
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 font-mono text-[11px] text-slate-500">
+                          {st.lastLoginAt
+                            ? new Date(st.lastLoginAt).toLocaleString()
+                            : new Date(st.createdAt).toLocaleString()}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
 
       {view === "aiDetails" && (

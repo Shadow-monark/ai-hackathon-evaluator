@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   clearTeamPasscodesForReset,
+  listRegisteredStudentsForAdmin,
   requireApiAuth,
 } from "@/lib/security/auth";
 import {
@@ -14,12 +15,17 @@ export async function GET(req: Request) {
   const auth = await requireApiAuth(req, ["admin"]);
   if (!auth.ok) return auth.response;
 
-  const [database, cfg] = await Promise.all([readDatabase(), readConfig()]);
+  const [database, cfg, students] = await Promise.all([
+    readDatabase(),
+    readConfig(),
+    listRegisteredStudentsForAdmin(),
+  ]);
 
   return NextResponse.json({
     ok: true,
     database,
     config: toPublicConfigStatus(cfg),
+    students,
   });
 }
 
@@ -30,14 +36,16 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { action?: string };
   if (body.action === "clear-database") {
     await clearTeamPasscodesForReset();
-    const [database, cfg] = await Promise.all([
+    const [database, cfg, students] = await Promise.all([
       clearAllDatabase(auth.session.sub),
       readConfig(),
+      listRegisteredStudentsForAdmin(),
     ]);
     return NextResponse.json({
       ok: true,
       database,
       config: toPublicConfigStatus(cfg),
+      students,
     });
   }
 

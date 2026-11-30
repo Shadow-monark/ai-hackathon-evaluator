@@ -6,7 +6,11 @@ import {
 import { parseJsonBody } from "@/lib/security/http";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { sanitizeText } from "@/lib/security/validate";
-import { readDatabase, recordAuditEvent } from "@/lib/storage";
+import {
+  readDatabase,
+  recordAuditEvent,
+  toStudentSafeSubmission,
+} from "@/lib/storage";
 
 export async function POST(req: Request) {
   const auth = await requireApiAuth(req, ["student", "admin"]);
@@ -77,7 +81,10 @@ export async function POST(req: Request) {
 
   return NextResponse.json({
     ok: true,
-    submission,
+    submission:
+      auth.session.role === "admin"
+        ? submission
+        : toStudentSafeSubmission(submission),
     hasReport: Boolean(db.reports[teamId]),
   });
 }

@@ -15,8 +15,10 @@ import {
   Settings2,
   ShieldAlert,
   ShieldCheck,
+  Users,
 } from "lucide-react";
 import type {
+  AdminStudentView,
   MasterDatabase,
   OtpChannel,
   PublicConfigStatus,
@@ -30,12 +32,14 @@ import { WorkflowConfigModal } from "@/components/WorkflowConfigModal";
 export function AdminShell({
   initialDatabase,
   initialConfig,
+  initialStudents = [],
   setupRequired: initialSetupRequired,
   storageBackend = "filesystem",
   otpChannels = { emailReady: false, phoneReady: false },
 }: {
   initialDatabase: MasterDatabase | null;
   initialConfig: PublicConfigStatus | null;
+  initialStudents?: AdminStudentView[];
   setupRequired: boolean;
   storageBackend?: "upstash-redis" | "temporary-serverless" | "filesystem";
   otpChannels?: { emailReady: boolean; phoneReady: boolean };
@@ -43,6 +47,7 @@ export function AdminShell({
   const [view, setView] = useState<AdminView>("overview");
   const [database, setDatabase] = useState<MasterDatabase | null>(initialDatabase);
   const [config, setConfig] = useState<PublicConfigStatus | null>(initialConfig);
+  const [students, setStudents] = useState<AdminStudentView[]>(initialStudents);
   const [latestRun, setLatestRun] = useState<WorkflowRunLog | null>(
     initialDatabase?.runLogs[0] ?? null
   );
@@ -75,12 +80,16 @@ export function AdminShell({
         ok?: boolean;
         database?: MasterDatabase;
         config?: PublicConfigStatus;
+        students?: AdminStudentView[];
       };
       if (!res.ok || !data.database || !data.config) {
         throw new Error("Failed to load hackathon database");
       }
       setDatabase(data.database);
       setConfig(data.config);
+      if (Array.isArray(data.students)) {
+        setStudents(data.students);
+      }
       if (data.database.runLogs.length > 0) {
         setLatestRun(data.database.runLogs[0]);
       }
@@ -170,9 +179,14 @@ export function AdminShell({
   }
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "admin" }),
+    });
     setDatabase(null);
     setConfig(null);
+    setStudents([]);
     setPassword("");
     setChallenge(null);
   }
@@ -216,9 +230,11 @@ export function AdminShell({
         ok?: boolean;
         database?: MasterDatabase;
         config?: PublicConfigStatus;
+        students?: AdminStudentView[];
       };
       if (data.database) setDatabase(data.database);
       if (data.config) setConfig(data.config);
+      if (Array.isArray(data.students)) setStudents(data.students);
       setLatestRun(null);
     } finally {
       setRunning(false);
@@ -490,6 +506,7 @@ export function AdminShell({
                 ["submissions", "Submissions", Database],
                 ["facultyReview", "Admin Review", ShieldAlert],
                 ["leaderboard", "Leaderboard", Award],
+                ["students", "Students", Users],
                 ["aiDetails", "AI & CLEAR", Layers],
                 ["audit", "Audit Log", ShieldCheck],
               ] as const
@@ -572,6 +589,8 @@ export function AdminShell({
         <AdminConsole
           view={view}
           database={database}
+          students={students}
+          storageBackend={storageBackend}
           latestRun={latestRun}
           onRefresh={loadDatabase}
           onRunBatch={handleRunBatch}

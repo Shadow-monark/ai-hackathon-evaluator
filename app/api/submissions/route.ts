@@ -8,6 +8,7 @@ import {
   readConfig,
   readDatabase,
   toPublicLeaderboard,
+  toStudentSafeSubmission,
 } from "@/lib/storage";
 import {
   registerOrVerifyTeamPasscode,
@@ -275,7 +276,10 @@ export async function POST(req: Request) {
   return NextResponse.json(
     {
       ok: true,
-      submission: latestSubmission,
+      submission:
+        auth.session.role === "admin"
+          ? latestSubmission
+          : toStudentSafeSubmission(latestSubmission),
       hasReport,
       evaluatedNow,
       validation_status: check.validation_status,

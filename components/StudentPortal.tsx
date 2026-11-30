@@ -450,30 +450,52 @@ export function StudentPortal({
                 </p>
               </div>
 
-              {activeSub.QA_Issues && (
-                <div
-                  role="alert"
-                  className="rounded-2xl border border-amber-400/40 bg-amber-50/85 p-3.5 text-xs text-amber-900"
-                >
-                  <p className="font-semibold">Status Notice</p>
-                  <p className="mt-1 font-mono">{activeSub.QA_Issues}</p>
-                </div>
-              )}
+              {activeSub.QA_Issues &&
+                activeSub.Evaluation_Status !== "Approved" &&
+                activeSub.QA_Status !== "PASS" &&
+                (activeSub.Evaluation_Status === "Incomplete" ||
+                activeSub.QA_Status === "MISSING_ITEMS_ALERT" ? (
+                  <div
+                    role="alert"
+                    className="rounded-2xl border border-amber-400/40 bg-amber-50/85 p-3.5 text-xs text-amber-900"
+                  >
+                    <p className="font-semibold">Action Needed</p>
+                    <p className="mt-1">{activeSub.QA_Issues}</p>
+                  </div>
+                ) : (
+                  <div
+                    role="status"
+                    className="rounded-2xl border border-indigo-300/45 bg-indigo-50/75 p-3.5 text-xs text-indigo-950"
+                  >
+                    <p className="font-semibold text-indigo-900">
+                      Organizer Review Pending
+                    </p>
+                    <p className="mt-1 leading-relaxed text-slate-700">
+                      {/gemini api key|live gemini ai error/i.test(activeSub.QA_Issues)
+                        ? "Automated GitHub & live deployment checks are complete. Your submission is queued for organizer evaluation and final scoring."
+                        : activeSub.QA_Issues}
+                    </p>
+                  </div>
+                ))}
 
               {activeSub.Deployment_Score !== "" ? (
                 <div className="grid gap-3 sm:grid-cols-2">
                   {[
                     ["Deployment", activeSub.Deployment_Score, 20],
-                    ["Frontend UI", activeSub.Frontend_Score === "" ? "—" : activeSub.Frontend_Score, 20],
-                    ["Backend Logic", activeSub.Backend_Score === "" ? "—" : activeSub.Backend_Score, 25],
+                    ["Frontend UI", activeSub.Frontend_Score, 20],
+                    ["Backend Logic", activeSub.Backend_Score, 25],
                     ["Code & Evidence", activeSub.Evidence_Score, 15],
-                    ["Prompt Quality", activeSub.Prompt_Engineering_Score === "" ? "—" : activeSub.Prompt_Engineering_Score, 20],
+                    ["Prompt Quality", activeSub.Prompt_Engineering_Score, 20],
                   ].map(([label, score, max]) => (
                     <div key={String(label)} className="glass-subwidget rounded-2xl p-3.5">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-medium text-slate-700">{label}</span>
                         <span className="font-mono font-semibold text-slate-900">
-                          {score}/{max}
+                          {score === "" ? (
+                            <span className="text-indigo-700">Pending</span>
+                          ) : (
+                            `${score}/${max}`
+                          )}
                         </span>
                       </div>
                     </div>

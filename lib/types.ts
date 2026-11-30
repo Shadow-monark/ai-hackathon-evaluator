@@ -317,6 +317,18 @@ export interface ConnectionCheckItem {
   detail: string;
 }
 
+export interface AdminStudentView {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  emailVerified: boolean;
+  hasPassword: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+}
+
 export interface MasterDatabase {
   submissions: SubmissionRow[];
   facultyReview: FacultyReviewRow[];

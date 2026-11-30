@@ -8,7 +8,11 @@ import {
 import { computeDeterministicScores } from "@/lib/evaluator/evidence";
 import { computeQaAndTotals, runEvaluators } from "@/lib/evaluator/ai-scoring";
 import { computeAnalyticsAndLeaderboard } from "@/lib/evaluator/analytics";
-import { createEmptyDatabase, toPublicLeaderboard } from "@/lib/storage";
+import {
+  createEmptyDatabase,
+  toPublicLeaderboard,
+  toStudentSafeSubmission,
+} from "@/lib/storage";
 import type {
   BackendEvalResult,
   ClearAnalysisResult,
@@ -135,6 +139,33 @@ describe("validation, batching & zero fake data guarantees", () => {
     expect(res.gh_owner).toBe("octocat");
     expect(res.gh_repo).toBe("Hello-World");
     expect(res.total_tokens).toBeGreaterThan(0);
+  });
+
+  it("hides internal Gemini API key configuration notices from student-facing submissions", () => {
+    const unconfiguredSub = makeSubmission({
+      Evaluation_Status: "Review Required",
+      QA_Status: "REVIEW_REQUIRED",
+      AI_Engine_Used: "not-configured",
+      QA_Issues:
+        "Gemini API key not configured — deterministic GitHub/Deployment verification complete; awaiting Admin Review or Gemini key",
+    });
+    const safe = toStudentSafeSubmission(unconfiguredSub);
+    expect(safe.QA_Issues).not.toMatch(/gemini api key/i);
+    expect(safe.QA_Issues).toContain("Automated GitHub & live deployment checks are complete");
+
+    const approvedSub = makeSubmission({
+      Evaluation_Status: "Approved",
+      QA_Status: "PASS",
+      QA_Issues: "stale internal note",
+    });
+    expect(toStudentSafeSubmission(approvedSub).QA_Issues).toBe("");
+
+    const incompleteSub = makeSubmission({
+      Evaluation_Status: "Incomplete",
+      QA_Status: "MISSING_ITEMS_ALERT",
+      QA_Issues: "Missing GitHub URL",
+    });
+    expect(toStudentSafeSubmission(incompleteSub).QA_Issues).toBe("Missing GitHub URL");
   });
 });
 

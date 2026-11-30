@@ -6,6 +6,7 @@ import type {
   PublicConfigStatus,
   PublicLeaderboardEntry,
   RuntimeConfig,
+  SubmissionRow,
 } from "@/lib/types";
 import { createJsonStore, resolveDataDir } from "@/lib/atomic-fs";
 import { computeAnalyticsAndLeaderboard } from "@/lib/evaluator/analytics";
@@ -105,6 +106,28 @@ export async function clearAllDatabase(actorId: string): Promise<MasterDatabase>
   });
   await dbJsonStore.write(empty);
   return empty;
+}
+
+export function toStudentSafeSubmission(row: SubmissionRow): SubmissionRow {
+  if (row.Evaluation_Status === "Approved" || row.QA_Status === "PASS") {
+    return {
+      ...row,
+      QA_Issues: "",
+    };
+  }
+
+  const rawIssues = String(row.QA_Issues || "").trim();
+  const isInternalAiNotice =
+    row.AI_Engine_Used === "not-configured" ||
+    row.AI_Engine_Used === "error" ||
+    /gemini api key|live gemini ai error/i.test(rawIssues);
+
+  return {
+    ...row,
+    QA_Issues: isInternalAiNotice
+      ? "Automated GitHub & live deployment checks are complete. Your submission is queued for organizer evaluation and final scoring."
+      : rawIssues,
+  };
 }
 
 export function toPublicLeaderboard(db: MasterDatabase): PublicLeaderboardEntry[] {

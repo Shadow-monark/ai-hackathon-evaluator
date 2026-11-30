@@ -236,7 +236,11 @@ export function StudentShell({
   }
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "student" }),
+    });
     setStudentSession(null);
     setUnlockedTeam(null);
     setChallenge(null);

@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const SESSION_COOKIE = "hackeval_session";
+const ADMIN_SESSION_COOKIE = "hackeval_admin_session";
+const STUDENT_SESSION_COOKIE = "hackeval_student_session";
+const LEGACY_SESSION_COOKIE = "hackeval_session";
 
 function decodeSessionRole(rawToken: string | undefined): string | null {
   if (!rawToken) return null;
@@ -23,30 +25,28 @@ function decodeSessionRole(rawToken: string | undefined): string | null {
   }
 }
 
-function buildPublicUrl(request: NextRequest, targetPath: string): URL {
-  const fwdHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const host = fwdHost || request.headers.get("host")?.trim();
-  if (host) {
-    const fwdProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-    const proto = fwdProto || request.nextUrl.protocol.replace(":", "") || "https";
-    return new URL(targetPath, `${proto}://${host}`);
-  }
-  return new URL(targetPath, request.url);
-}
-
 /**
- * Next.js 16 edge gate: isolates students from the Admin portal (/admin) and protected APIs.
+ * Next.js 16 edge gate: keeps Student and Admin portals independent while locking Admin APIs.
  * Full cryptographic HMAC + live AuthStore validation runs inside every route handler & SSR page.
  */
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const role = decodeSessionRole(request.cookies.get(SESSION_COOKIE)?.value);
+  const adminCookieRole = decodeSessionRole(
+    request.cookies.get(ADMIN_SESSION_COOKIE)?.value
+  );
+  const studentCookieRole = decodeSessionRole(
+    request.cookies.get(STUDENT_SESSION_COOKIE)?.value
+  );
+  const legacyRole = decodeSessionRole(
+    request.cookies.get(LEGACY_SESSION_COOKIE)?.value
+  );
 
-  // Never let a student navigate into the Admin portal
+  const hasAdminCookieRole = adminCookieRole
+    ? adminCookieRole === "admin"
+    : legacyRole === "admin";
+
+  // Admin portal (/admin) renders its own independent login/setup gate even when a student cookie exists.
   if (pathname.startsWith("/admin")) {
-    if (role === "student") {
-      return NextResponse.redirect(buildPublicUrl(request, "/"));
-    }
     return NextResponse.next();
   }
 
@@ -56,18 +56,19 @@ export function proxy(request: NextRequest) {
     pathname === "/api/database" ||
     pathname.startsWith("/api/config") ||
     pathname.startsWith("/api/workflow") ||
+    pathname === "/api/workflow-json" ||
     pathname === "/api/faculty-review"
   ) {
-    if (!role) {
+    if (!hasAdminCookieRole) {
+      if (adminCookieRole || studentCookieRole || legacyRole) {
+        return NextResponse.json(
+          { ok: false, error: "Forbidden: Admin access only" },
+          { status: 403 }
+        );
+      }
       return NextResponse.json(
         { ok: false, error: "Authentication required" },
         { status: 401 }
-      );
-    }
-    if (role !== "admin") {
-      return NextResponse.json(
-        { ok: false, error: "Forbidden: Admin access only" },
-        { status: 403 }
       );
     }
   }

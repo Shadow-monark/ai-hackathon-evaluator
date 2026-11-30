@@ -11,6 +11,7 @@ import {
 } from "@/lib/security/crypto";
 import {
   authenticateStudentPassword,
+  listRegisteredStudentsForAdmin,
   prepareAdminOtpChallenge,
   prepareStudentOtpChallenge,
   prepareStudentSignupOtpChallenge,
@@ -300,7 +301,7 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
     expect(postLockout.ok).toBe(false);
   });
 
-  it("blocks student session cookies from /admin and protected staff APIs at edge proxy", () => {
+  it("keeps /admin accessible independently and blocks student session cookies from protected staff APIs at edge proxy", () => {
     const secret = "proxy-test-secret-0123456789abcdef";
     const studentToken = signToken(
       {
@@ -322,40 +323,49 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
       secret
     );
 
+    // A student cookie in the same browser must NOT redirect /admin back to /
     const studentAdminPage = new NextRequest("http://localhost:3000/admin", {
-      headers: { cookie: `hackeval_session=${studentToken}` },
+      headers: { cookie: `hackeval_student_session=${studentToken}` },
     });
     const resAdminPage = proxy(studentAdminPage);
-    expect(resAdminPage.status).toBe(307);
-    expect(resAdminPage.headers.get("location")).toBe("http://localhost:3000/");
+    expect(resAdminPage.status).toBe(200);
 
+    // Student sessions must still be blocked with 403 on all admin APIs
     const studentAdminApi = new NextRequest("http://localhost:3000/api/database", {
-      headers: { cookie: `hackeval_session=${studentToken}` },
+      headers: { cookie: `hackeval_student_session=${studentToken}` },
     });
     expect(proxy(studentAdminApi).status).toBe(403);
+
+    const studentExportApi = new NextRequest("http://localhost:3000/api/admin/export?format=xlsx", {
+      headers: { cookie: `hackeval_student_session=${studentToken}` },
+    });
+    expect(proxy(studentExportApi).status).toBe(403);
+
+    // Forged student token placed inside hackeval_admin_session must also be rejected with 403
+    const spoofedAdminCookie = new NextRequest("http://localhost:3000/api/database", {
+      headers: {
+        cookie: `hackeval_admin_session=${studentToken}; hackeval_session=${adminToken}`,
+      },
+    });
+    expect(proxy(spoofedAdminCookie).status).toBe(403);
 
     const unauthApi = new NextRequest("http://localhost:3000/api/config/test", {
       method: "POST",
     });
     expect(proxy(unauthApi).status).toBe(401);
 
-    const adminOnAdmin = new NextRequest("http://localhost:3000/admin", {
-      headers: { cookie: `hackeval_session=${adminToken}` },
-    });
-    expect(proxy(adminOnAdmin).status).toBe(200);
-
-    const proxiedReq = new NextRequest("http://127.0.0.1:10000/admin", {
+    // Admin cookie works even when student cookie is simultaneously present in the same browser
+    const dualSessionAdmin = new NextRequest("http://localhost:3000/api/admin/export?format=xlsx", {
       headers: {
-        cookie: `hackeval_session=${studentToken}`,
-        "x-forwarded-host": "hackeval-live.onrender.com",
-        "x-forwarded-proto": "https, http",
+        cookie: `hackeval_student_session=${studentToken}; hackeval_admin_session=${adminToken}`,
       },
     });
-    const proxiedRes = proxy(proxiedReq);
-    expect(proxiedRes.status).toBe(307);
-    expect(proxiedRes.headers.get("location")).toBe(
-      "https://hackeval-live.onrender.com/"
-    );
+    expect(proxy(dualSessionAdmin).status).toBe(200);
+
+    const adminOnAdmin = new NextRequest("http://localhost:3000/admin", {
+      headers: { cookie: `hackeval_admin_session=${adminToken}` },
+    });
+    expect(proxy(adminOnAdmin).status).toBe(200);
   });
 
   it("supports custom data volume directories and Upstash Redis backend detection", () => {
@@ -551,6 +561,13 @@ describe("GRAVITAS Security: OTP 2FA & Edge Proxy Student Isolation", () => {
         password: "MeeraPass#1",
       });
       expect(postVerifyAuth.ok).toBe(true);
+    }
+
+    const adminStudents = await listRegisteredStudentsForAdmin();
+    expect(adminStudents.length).toBe(2);
+    for (const s of adminStudents) {
+      expect(s.hasPassword).toBe(true);
+      expect("passwordHash" in (s as unknown as Record<string, unknown>)).toBe(false);
     }
   });
 });

@@ -1,6 +1,11 @@
 import { StudentShell } from "@/components/StudentShell";
 import { getServerSession } from "@/lib/security/auth";
-import { readConfig, readDatabase, toPublicLeaderboard } from "@/lib/storage";
+import {
+  readConfig,
+  readDatabase,
+  toPublicLeaderboard,
+  toStudentSafeSubmission,
+} from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -8,7 +13,7 @@ export default async function Home() {
   const [db, cfg, session] = await Promise.all([
     readDatabase(),
     readConfig(),
-    getServerSession(),
+    getServerSession("student"),
   ]);
 
   const isStudent = session?.role === "student";
@@ -46,7 +51,7 @@ export default async function Home() {
       initialUnlockedTeam={
         mySubmission
           ? {
-              submission: mySubmission,
+              submission: toStudentSafeSubmission(mySubmission),
               hasReport: Boolean(db.reports[mySubmission.Team_ID]),
             }
           : null

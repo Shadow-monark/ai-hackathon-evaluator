@@ -46,7 +46,7 @@
 ### 2. Admin & AI Studio (`/admin`)
 - **First-Time Organizer Onboarding:** Quick initial setup for the head organizer account, secret passphrase, and verified contact channel.
 - **Automated Verification & AI Batch Runs:** Run GitHub + live deployment checks and Gemini AI scoring across pending teams or individual teams anytime.
-- **Submissions, Admin Review & Leaderboard:** Inspect full team details, audit logs, AI CLEAR justifications, override or approve final scores, export standings to CSV, and reset databases safely.
+- **Submissions, Students, Admin Review & Excel Export:** Inspect full team details, registered student accounts, audit logs, AI CLEAR justifications, override or approve final scores, export multi-sheet **Excel (`.xlsx`)**, Teams **CSV**, or **JSON** backups, and reset databases safely.
 - **Service Integrations & Diagnostics:** Configure and live-test **AgentMail** (instant free Email OTP inbox — no domain or app password required), **Gmail SMTP**, **Twilio SMS**, **Gemini AI**, **GitHub API**, Browserless, and optional n8n workflow export (`workflow/`).
 
 ---
@@ -77,4 +77,4 @@ docker run -p 3000:3000 -v hackeval_data:/data -e SESSION_SECRET=your-secret hac
 - **Student Portal:** https://ai-hackathon-evaluator-two.vercel.app/
 - **Admin & AI Studio:** https://ai-hackathon-evaluator-two.vercel.app/admin
 
-> **Note:** Each role maintains its own sign-in session. To switch between Student and Admin roles in the same browser, sign out from the current portal first.
+> **Note:** Student (`/`) and Admin (`/admin`) maintain completely separate session cookies (`hackeval_student_session` and `hackeval_admin_session`), so opening `/admin` directly shows the Admin Studio even if you are signed into the Student Portal in the same browser.

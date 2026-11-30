@@ -16,8 +16,11 @@ export async function GET(
     );
   }
 
-  const session = await getServerSession();
-  if (!session) {
+  const [adminSession, studentSession] = await Promise.all([
+    getServerSession("admin"),
+    getServerSession("student"),
+  ]);
+  if (!adminSession && !studentSession) {
     return NextResponse.json(
       { ok: false, error: "Authentication required to view report" },
       { status: 401 }
@@ -27,10 +30,10 @@ export async function GET(
   const db = await readDatabase();
   const sub = db.submissions.find((s) => s.Team_ID === teamId);
   const allowed =
-    session.role === "admin" ||
-    (session.role === "student" &&
+    adminSession?.role === "admin" ||
+    (studentSession?.role === "student" &&
       Boolean(sub?.Owner_Contact) &&
-      sub?.Owner_Contact === (session.verifiedContact || session.sub));
+      sub?.Owner_Contact === (studentSession.verifiedContact || studentSession.sub));
 
   if (!allowed) {
     return NextResponse.json(

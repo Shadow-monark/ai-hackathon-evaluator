@@ -508,6 +508,7 @@ export async function approveFacultyReview(params: {
       Classification: classification,
       Evaluation_Status: "Approved",
       QA_Status: "PASS",
+      QA_Issues: "",
       Google_Docs_URL: existing.Google_Docs_URL || reportUrl,
       PDF_Report_URL: existing.PDF_Report_URL || reportUrl,
       Last_Updated: now,

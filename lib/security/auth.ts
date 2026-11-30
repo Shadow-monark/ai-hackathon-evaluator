@@ -3,6 +3,7 @@ import path from "node:path";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type {
+  AdminStudentView,
   OtpChannel,
   SessionPayload,
   UserRole,
@@ -22,10 +23,15 @@ import {
   normalizePhoneNumber,
 } from "@/lib/security/validate";
 
-export const SESSION_COOKIE = "hackeval_session";
+export const ADMIN_SESSION_COOKIE = "hackeval_admin_session";
+export const STUDENT_SESSION_COOKIE = "hackeval_student_session";
+export const LEGACY_SESSION_COOKIE = "hackeval_session";
+export const SESSION_COOKIE = STUDENT_SESSION_COOKIE;
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8;
 const OTP_TTL_MS = 1000 * 60 * 5;
 const MAX_OTP_ATTEMPTS = 5;
+
+export type { AdminStudentView };
 
 const DATA_DIR = resolveDataDir();
 const AUTH_PATH = path.join(DATA_DIR, "auth.json");
@@ -860,6 +866,27 @@ export async function clearTeamPasscodesForReset(): Promise<void> {
   });
 }
 
+export async function listRegisteredStudentsForAdmin(): Promise<AdminStudentView[]> {
+  const store = await authJsonStore.read();
+  return [...store.students]
+    .sort((a, b) => (b.lastLoginAt || b.createdAt).localeCompare(a.lastLoginAt || a.createdAt))
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      email: s.email,
+      phone: s.phone,
+      emailVerified: Boolean(s.emailVerified),
+      hasPassword: Boolean(s.passwordHash),
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+      lastLoginAt: s.lastLoginAt,
+    }));
+}
+
+export function getSessionCookieNameForRole(role: UserRole): string {
+  return role === "admin" ? ADMIN_SESSION_COOKIE : STUDENT_SESSION_COOKIE;
+}
+
 function resolveRequestProto(req: Request): string {
   const forwarded = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
   const proto = forwarded || new URL(req.url).protocol.replace(":", "");
@@ -875,8 +902,9 @@ export async function issueSessionCookie(
   const secret = getEffectiveSessionSecret(store);
   const token = signToken(payload, secret);
   const proto = resolveRequestProto(req);
+  const cookieName = getSessionCookieNameForRole(payload.role);
 
-  res.cookies.set(SESSION_COOKIE, token, {
+  res.cookies.set(cookieName, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: proto === "https",
@@ -885,19 +913,38 @@ export async function issueSessionCookie(
   });
 }
 
-export function clearSessionCookie(res: NextResponse, req: Request): void {
+export function clearSessionCookie(
+  res: NextResponse,
+  req: Request,
+  role?: UserRole
+): void {
   const proto = resolveRequestProto(req);
-  res.cookies.set(SESSION_COOKIE, "", {
+  const baseOpts = {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "lax" as const,
     secure: proto === "https",
     path: "/",
     maxAge: 0,
-  });
+  };
+
+  if (role === "admin") {
+    res.cookies.set(ADMIN_SESSION_COOKIE, "", baseOpts);
+    return;
+  }
+  if (role === "student") {
+    res.cookies.set(STUDENT_SESSION_COOKIE, "", baseOpts);
+    res.cookies.set(LEGACY_SESSION_COOKIE, "", baseOpts);
+    return;
+  }
+
+  res.cookies.set(ADMIN_SESSION_COOKIE, "", baseOpts);
+  res.cookies.set(STUDENT_SESSION_COOKIE, "", baseOpts);
+  res.cookies.set(LEGACY_SESSION_COOKIE, "", baseOpts);
 }
 
 async function validateSessionToken(
-  rawToken: string | undefined
+  rawToken: string | undefined,
+  expectedRole?: UserRole
 ): Promise<SessionPayload | null> {
   if (!rawToken) return null;
   const store = await authJsonStore.read();
@@ -906,6 +953,7 @@ async function validateSessionToken(
     getEffectiveSessionSecret(store)
   );
   if (!payload) return null;
+  if (expectedRole && payload.role !== expectedRole) return null;
 
   if (payload.role === "admin") {
     if (payload.sub !== "admin") return null;
@@ -923,9 +971,60 @@ async function validateSessionToken(
   return null;
 }
 
-export async function getServerSession(): Promise<SessionPayload | null> {
+function getPreferredRoleFromReferer(req: Request): UserRole | undefined {
+  const referer = req.headers.get("referer");
+  if (!referer) return undefined;
+  try {
+    const pathname = new URL(referer).pathname;
+    if (pathname.startsWith("/admin")) return "admin";
+    return "student";
+  } catch {
+    return undefined;
+  }
+}
+
+export async function getServerSession(
+  preferredRole?: UserRole
+): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
-  return validateSessionToken(cookieStore.get(SESSION_COOKIE)?.value);
+
+  if (preferredRole === "admin") {
+    const adminSess = await validateSessionToken(
+      cookieStore.get(ADMIN_SESSION_COOKIE)?.value,
+      "admin"
+    );
+    if (adminSess) return adminSess;
+    return validateSessionToken(
+      cookieStore.get(LEGACY_SESSION_COOKIE)?.value,
+      "admin"
+    );
+  }
+
+  if (preferredRole === "student") {
+    const studentSess = await validateSessionToken(
+      cookieStore.get(STUDENT_SESSION_COOKIE)?.value,
+      "student"
+    );
+    if (studentSess) return studentSess;
+    return validateSessionToken(
+      cookieStore.get(LEGACY_SESSION_COOKIE)?.value,
+      "student"
+    );
+  }
+
+  const adminSess = await validateSessionToken(
+    cookieStore.get(ADMIN_SESSION_COOKIE)?.value,
+    "admin"
+  );
+  if (adminSess) return adminSess;
+
+  const studentSess = await validateSessionToken(
+    cookieStore.get(STUDENT_SESSION_COOKIE)?.value,
+    "student"
+  );
+  if (studentSess) return studentSess;
+
+  return validateSessionToken(cookieStore.get(LEGACY_SESSION_COOKIE)?.value);
 }
 
 /**
@@ -948,8 +1047,37 @@ export async function requireApiAuth(
     };
   }
 
-  const session = await getServerSession();
+  let session: SessionPayload | null = null;
+  if (allowedRoles.length === 1) {
+    session = await getServerSession(allowedRoles[0]);
+  } else {
+    const refererRole = getPreferredRoleFromReferer(req);
+    const order: UserRole[] =
+      refererRole === "admin" ? ["admin", "student"] : ["student", "admin"];
+    for (const candidate of order) {
+      if (!allowedRoles.includes(candidate)) continue;
+      const found = await getServerSession(candidate);
+      if (found) {
+        session = found;
+        break;
+      }
+    }
+  }
+
   if (!session) {
+    // If an admin-only endpoint is called while only a student session exists, return 403
+    if (allowedRoles.length === 1 && allowedRoles[0] === "admin") {
+      const studentSess = await getServerSession("student");
+      if (studentSess) {
+        return {
+          ok: false,
+          response: NextResponse.json(
+            { ok: false, error: "Forbidden: insufficient role permissions" },
+            { status: 403 }
+          ),
+        };
+      }
+    }
     return {
       ok: false,
       response: NextResponse.json(
